@@ -4,6 +4,8 @@ A live-coding instrument played by moving nested coloured blocks, with sound fro
 
 ![Totems](docs/img/first-gesture.png)
 
+![The acid demo playing, with two lists trading places](docs/img/acid-demo.png)
+
 You need Qt 6.5 or later, CMake 3.25 or later, Ninja and a C++20 compiler. For sound, install [SuperCollider](https://supercollider.github.io). Without it Totems runs as a silent simulation.
 
 ~~~sh
