@@ -89,12 +89,12 @@ void Canvas::remember(const Document &was, const Document &d) {
 
 // One light for everything: dawn while the music is quiet, day as it fills out, dusk, and night when it is loudest.
 Canvas::Light Canvas::light(double hour) const {
-    struct Hour { double at; QColor top, low, far, near, turf, bed, tint; double lean, reach, dark; };
+    struct Hour { double at; QColor top, low, far, near, turf, bed, tint; double lean, dark; };
     static const Hour hours[] = {
-        {0.00, {44, 48, 78}, {196, 124, 98}, {104, 80, 94}, {70, 58, 70}, {146, 114, 78}, {92, 66, 50}, {255, 226, 206}, 1.15, 0.34, 0.42},
-        {0.35, {58, 98, 134}, {126, 156, 168}, {88, 116, 132}, {66, 88, 92}, {126, 134, 82}, {100, 76, 54}, {255, 252, 244}, 0.25, 0.2, 0.36},
-        {0.70, {60, 44, 84}, {198, 92, 62}, {98, 56, 76}, {64, 40, 54}, {128, 84, 58}, {82, 52, 42}, {250, 204, 180}, -1.15, 0.34, 0.45},
-        {1.00, {8, 10, 24}, {24, 32, 58}, {16, 21, 38}, {11, 14, 25}, {46, 54, 62}, {32, 30, 36}, {168, 180, 222}, -0.5, 0.26, 0.5},
+        {0.00, {44, 48, 78}, {196, 124, 98}, {104, 80, 94}, {70, 58, 70}, {146, 114, 78}, {92, 66, 50}, {255, 226, 206}, 1.15, 0.42},
+        {0.35, {58, 98, 134}, {126, 156, 168}, {88, 116, 132}, {66, 88, 92}, {126, 134, 82}, {100, 76, 54}, {255, 252, 244}, 0.25, 0.36},
+        {0.70, {60, 44, 84}, {198, 92, 62}, {98, 56, 76}, {64, 40, 54}, {128, 84, 58}, {82, 52, 42}, {250, 204, 180}, -1.15, 0.45},
+        {1.00, {8, 10, 24}, {24, 32, 58}, {16, 21, 38}, {11, 14, 25}, {46, 54, 62}, {32, 30, 36}, {168, 180, 222}, -0.5, 0.5},
     };
     const double h = std::clamp(calm_ ? 0.3 : hour, 0.0, 1.0);
     int i = 0;
@@ -104,7 +104,7 @@ Canvas::Light Canvas::light(double hour) const {
     const auto c = [&](const QColor &x, const QColor &y) { const QColor m = mix(x, y, int(255 * t)); const int g = qGray(m.rgb()); return mono_ ? QColor(g, g, g) : m; };
     const auto n = [&](double x, double y) { return x + (y - x) * t; };
     return {c(a.top, b.top), c(a.low, b.low), c(a.far, b.far), c(a.near, b.near), c(a.turf, b.turf), c(a.bed, b.bed), c(a.tint, b.tint),
-            n(a.lean, b.lean), n(a.reach, b.reach), n(a.dark, b.dark), std::clamp((h - 0.72) / 0.28, 0.0, 1.0)};
+            n(a.lean, b.lean), n(a.dark, b.dark), std::clamp((h - 0.72) / 0.28, 0.0, 1.0)};
 }
 
 void Canvas::listen(const Report &r) {
@@ -135,8 +135,8 @@ void Canvas::sail(double &hour, double &pace, double goal, double beats) {
     hour = std::clamp(hour, 0.0, 1.0);
 }
 
-// Drawing the whole scene in a new light takes longer than a frame, and would hold up the notes. So it is made ready a strip
-// at a time, between frames, and shown when it is done.
+// The sun, the shadows and the sky move in every frame. Drawing every totem in a new light takes longer than a frame, and would
+// hold up the notes, so that is made ready a strip at a time, between frames, and shown when it is done.
 void Canvas::dawn() {
     if (!carved() || calm_ || dawn_.isActive() || (hour_ == goal_ && seen_ == hour_)) return;
     sailedAt_ = realTime().steadyNs();
@@ -148,53 +148,56 @@ void Canvas::dawnStep() {
     // The sun and the moon move in every frame, by the tempo of this very tick, or by the project's when nothing plays.
     const qint64 t = realTime().steadyNs();
     const double beat = tick_ >= 0 && tickNs_ > 0 ? tickNs_ * std::max(1, doc().tpb) : 60e9 / std::max(1, doc().bpm);
-    const QRegion was = heavens();
+    QRegion changed = heavens();
     sail(hour_, pace_, goal_, std::min(double(t - sailedAt_), 3e7) / beat);     // after a late frame it goes on from where it was, and does not leap to catch up
     sailedAt_ = t;
     if (!isVisible()) return;
-    if (!layered_ && !stale_) {
-        if (t - anewAt_ < 80000000) return;
-        anewAt_ = 0;
-        stale_ = true;
+    if (stale_) { strip_ = -1; update(); return; }         // the next paint draws it all anyway
+    changed += heavens();
+    const bool there = hour_ == goal_ && pace_ == 0;
+    // Shadows move more slowly than the sun, so they are drawn again once they have moved by a part of a pixel.
+    const QPointF cast = slant(hour_) - cast_;
+    if (std::max(std::abs(cast.x()), std::abs(cast.y())) * tall_ * view.zoom >= 0.4 || (there && !cast.isNull())) {
+        changed += shaded();
+        castShadows();
+        changed += shaded();
     }
-    update(was + heavens());
-    if (stale_ || still_.isNull() || still_.size() != size() * devicePixelRatioF()) { strip_ = -1; update(); return; }         // the next paint draws it all anyway
+    // And the sky once its colours have moved by the least that can be seen.
+    const Light a = light(hour_), b = light(skyHour_);
+    const auto apart = [](const QColor &x, const QColor &y) { return std::max({std::abs(x.red() - y.red()), std::abs(x.green() - y.green()), std::abs(x.blue() - y.blue())}); };
+    if (std::max({apart(a.top, b.top), apart(a.low, b.low), apart(a.turf, b.turf), apart(a.bed, b.bed), apart(a.far, b.far), apart(a.near, b.near)}) >= 2 || std::abs(a.night - b.night) > 0.01 || (there && hour_ != skyHour_)) {
+        skyHour_ = hour_;
+        update();
+    } else update(changed);
+    if (!layered_ || totems_.size() != size() * devicePixelRatioF()) { strip_ = -1; return; }
     constexpr int strips = 10;
     if (strip_ < 0) {
         if (std::abs(seen_ - hour_) < 0.006 && hour_ != goal_) return;
         if (seen_ == hour_) return;
         coming_ = hour_;
-        for (QPixmap *m : {&nextSky_, &nextLand_, &next_}) if (m->size() != still_.size()) { *m = QPixmap(still_.size()); m->setDevicePixelRatio(devicePixelRatioF()); }
-        nextLand_.fill(Qt::transparent);
+        if (next_.size() != totems_.size()) { next_ = QPixmap(totems_.size()); next_.setDevicePixelRatio(devicePixelRatioF()); }
+        next_.fill(Qt::transparent);
+        strip_ = 0;
+        return;
     }
     const Light k = light(coming_), now = light(seen_);
     const QRegion before = clip_;
     tint_ = k.tint;
     lean_ = k.lean;
-    if (strip_ < 0) { QPainter q(&nextSky_); paintSky(q, k); }
-    else {
+    {
         const int a = width() * strip_ / strips, b = width() * (strip_ + 1) / strips;
         const QRect part(a, 0, b - a, height());
         clip_ = QRegion(part);
-        {
-            QPainter q(&nextLand_);
-            q.setClipRect(part);
-            paintEarth(q, k);
-            paintResting(q);
-        }
         QPainter q(&next_);
         q.setClipRect(part);
-        q.drawPixmap(0, 0, nextSky_);
-        q.drawPixmap(0, 0, nextLand_);
+        paintResting(q);
     }
     clip_ = before;
     tint_ = now.tint;
     lean_ = now.lean;
     if (++strip_ < strips) return;
     strip_ = -1;
-    std::swap(still_, next_);
-    std::swap(sky_, nextSky_);
-    std::swap(land_, nextLand_);
+    std::swap(totems_, next_);
     seen_ = coming_;
     update();
 }
@@ -499,15 +502,15 @@ void Canvas::paintCarved(QPainter &p, const Document &d, const RootLayout &l, QP
     // Hewn round in facets, from the light into the shade.
     if (!spans.empty()) {
         const QRect t = at(top.rect);
-        const bool left = lean_ >= 0;
+        const double side = std::clamp(lean_ / 0.3, -1.0, 1.0);            // 1: all the light is on the left. It goes over by degrees.
         const auto facet = [&](const QRect &r) {
             const int a = t.width() / 10, b = t.width() / 4, x = r.x(), end = r.x() + r.width();
             const auto strip = [&](int from, int to, const QColor &c) { const int f = std::max(from, x), g = std::min(to, end); if (g > f) p.fillRect(QRect(f, r.y(), g - f, r.height()), c); };
-            const QColor bright(255, 246, 226, 46), soft(255, 246, 226, 20), dusk(0, 0, 0, 44), dark(0, 0, 0, 92);
-            strip(x, t.x() + a, left ? bright : dark);
-            strip(t.x() + a, t.x() + b, left ? soft : dusk);
-            strip(t.x() + t.width() - b, t.x() + t.width() - a, left ? dusk : soft);
-            strip(t.x() + t.width() - a, end, left ? dark : bright);
+            const auto lit = [](double v, int bright, int dark) { return v > 0 ? QColor(255, 246, 226, int(std::lround(bright * v))) : QColor(0, 0, 0, int(std::lround(-dark * v))); };
+            strip(x, t.x() + a, lit(side, 46, 92));
+            strip(t.x() + a, t.x() + b, lit(side, 20, 44));
+            strip(t.x() + t.width() - b, t.x() + t.width() - a, lit(-side, 20, 44));
+            strip(t.x() + t.width() - a, end, lit(-side, 46, 92));
         };
         if (sounded_) for (const QRect &r : fresh) facet(r);
         else for (const QRect &r : spans) if (drawn(r)) facet(r);
@@ -617,29 +620,30 @@ void Canvas::paintSky(QPainter &p, const Light &k) const {
             QColor c(255, 255, 255, int(k.night * (70 + h % 150)));
             p.setBrush(c);
             const double s = 0.6 + (h >> 8) % 10 / 10.0;
-            p.drawEllipse(QPointF((h >> 5) % 1999 / 1999.0 * width(), (h >> 13) % 997 / 997.0 * height() * 0.62), s, s);
+            const QPointF at((h >> 5) % 1999 / 1999.0 * width(), (h >> 13) % 997 / 997.0 * height() * 0.62);
+            if (!clip_.contains(at.toPoint()) && !clip_.intersects(QRect(at.toPoint() - QPoint(3, 3), QSize(7, 7)))) continue;
+            p.drawEllipse(at, s, s);
         }
     }
     p.setBrush(Qt::NoBrush);
     p.setRenderHint(QPainter::Antialiasing, false);
 }
 
-// Each totem's outline laid over the ground, away from the light. All in one path, so that shadows that meet do not darken twice.
 static double nightAt(double hour) { return std::clamp((hour - 0.72) / 0.28, 0.0, 1.0); }
 
-// One smooth arc over the day, and down behind the mesas.
-QPointF Canvas::sunAt(double hour) const {
-    static const double at[] = {0, 0.35, 0.7, 1}, xs[] = {0.13, 0.42, 0.76, 0.96}, ys[] = {0.56, 0.13, 0.42, 0.8};
+// A value over the day, through four of its hours, without a corner.
+static double along(double hour, const double (&v)[4]) {
+    static const double at[] = {0, 0.35, 0.7, 1};
     const double h = std::clamp(hour, 0.0, 1.0);
     int i = 0;
     while (i < 2 && h > at[i + 1]) ++i;
-    const auto along = [&](const double *v) {
-        const auto slope = [&](int n) { const int a = std::max(0, n - 1), b = std::min(3, n + 1); return (v[b] - v[a]) / (at[b] - at[a]); };
-        const double w = at[i + 1] - at[i], t = (h - at[i]) / w, u = t * t, s = u * t;
-        return (2 * s - 3 * u + 1) * v[i] + (s - 2 * u + t) * w * slope(i) + (3 * u - 2 * s) * v[i + 1] + (s - u) * w * slope(i + 1);
-    };
-    return {width() * along(xs), height() * along(ys)};
+    const auto slope = [&](int n) { const int a = std::max(0, n - 1), b = std::min(3, n + 1); return (v[b] - v[a]) / (at[b] - at[a]); };
+    const double w = at[i + 1] - at[i], t = (h - at[i]) / w, u = t * t, s = u * t;
+    return (2 * s - 3 * u + 1) * v[i] + (s - 2 * u + t) * w * slope(i) + (3 * u - 2 * s) * v[i + 1] + (s - u) * w * slope(i + 1);
 }
+
+// One arc, and down behind the mesas.
+QPointF Canvas::sunAt(double hour) const { return {width() * along(hour, {0.13, 0.42, 0.76, 0.96}), height() * along(hour, {0.56, 0.13, 0.42, 0.8})}; }
 
 // It comes up where the sun did.
 QPointF Canvas::moonAt(double hour) const {
@@ -695,50 +699,116 @@ void Canvas::paintHeavens(QPainter &p) const {
     p.setRenderHint(QPainter::Antialiasing, false);
 }
 
-void Canvas::paintShadows(QPainter &p, const Light &k) const {
-    QPainterPath all;
-    all.setFillRule(Qt::WindingFill);
+// Each totem's outline laid over the ground, away from the light.
+void Canvas::shapeShadows() {
+    shapes_.clear();
+    tall_ = 0;
     for (const Root &r : doc().roots) {
         const double up = stood(r.id);
         if (up <= 0) continue;
-        double foot = 0;
         NodeId base = r.id;
         for (int i = 0; i < 256 && doc().root(base) && !doc().root(base)->on.isNull(); ++i) base = doc().root(base)->on;
         const Root *b = doc().root(base);
         if (!b) continue;
-        foot = b->y + layoutOf(base).bounds().bottom() + 14;
-        const auto lay = [&](double x, double y) { const double h = (foot - y) * up; return toScreen(QPointF(x + h * k.lean * k.reach, foot + h * k.reach)); };
-        QPolygonF down, back;                              // one side, and the other
-        for (const Band &s : outline(doc(), layoutOf(r.id), 0)) {
-            const QRectF q = s.rect.translated(r.x, r.y);
-            down << lay(q.right(), q.top()) << lay(q.right(), q.bottom());
-            back << lay(q.left(), q.top()) << lay(q.left(), q.bottom());
-        }
-        std::reverse(back.begin(), back.end());
-        down += back;
-        if (!down.isEmpty()) down << down.first();
-        if (down.boundingRect().intersects(QRectF(rect()))) all.addPolygon(down);
+        Shape shape{b->y + layoutOf(base).bounds().bottom() + 14, up, {}};
+        for (const Band &s : outline(doc(), layoutOf(r.id), 0)) shape.bands.push_back(s.rect.translated(r.x, r.y));
+        for (const QRectF &s : shape.bands) tall_ = std::max(tall_, (shape.foot - s.top()) * up);
+        if (!shape.bands.empty()) shapes_.push_back(std::move(shape));
     }
-    p.fillPath(all, mono_ ? QColor(5, 5, 5, int(255 * k.dark)) : QColor(4, 4, 14, int(255 * k.dark)));     // hard edges: smoothing them took a fifth of the time
 }
 
-// Land and shadows.
-void Canvas::paintEarth(QPainter &p, const Light &k) const {
-    paintLand(p, &k);
-    QRegion below;                                         // shadows lie on the ground, not on the sky
+// How far a shadow goes sideways, and down, for every pixel of height.
+QPointF Canvas::slant(double hour) {
+    const double reach = along(hour, {0.34, 0.2, 0.34, 0.26});
+    return {along(hour, {1.15, 0.25, -1.15, -0.5}) * reach, reach};
+}
+
+// Every row of a shadow is a row of its totem, moved sideways. So it is worked out row by row, which takes a small part of the time
+// that filling the outlines does, and it can be done in every frame.
+void Canvas::castShadows() {
+    cast_ = slant(calm_ ? 0.3 : hour_);
+    const double lean = cast_.x(), reach = cast_.y();
+    const double s = devicePixelRatioF(), zoom = view.zoom;
+    QRectF all;
+    for (const Shape &f : shapes_) for (const QRectF &b : f.bands) {
+        const double top = (f.foot - b.top()) * f.up, low = (f.foot - b.bottom()) * f.up;
+        const double x0 = std::min(top, low) * lean, x1 = std::max(top, low) * lean;
+        all |= QRectF(QPointF(b.left() + std::min(x0, x1), f.foot + low * reach), QPointF(b.right() + std::max(x0, x1), f.foot + top * reach));
+    }
+    shadow_ = all.isEmpty() ? QRectF() : QRectF(toScreen(all.topLeft()), toScreen(all.bottomRight()));
+    const QRect on = (shadow_ & QRectF(rect())).toAlignedRect().adjusted(-1, -1, 1, 1) & rect();
+    shadeAt_ = on.topLeft();
+    if (shadow_.isEmpty() || on.isEmpty()) { shade_ = {}; return; }
+    const QSize size(int(std::ceil(on.width() * s)), int(std::ceil(on.height() * s)));
+    if (shade_.size() != size) shade_ = QImage(size, QImage::Format_ARGB32_Premultiplied);
+    shade_.setDevicePixelRatio(s);
+    const double dark = light(hour_).dark;
+    QRgb tone[256];
+    for (int i = 0; i < 256; ++i) tone[i] = qPremultiply(mono_ ? qRgba(5, 5, 5, int(i * dark)) : qRgba(4, 4, 14, int(i * dark)));
+    constexpr int fine = 3;                                // looks at each row, for soft edges
+    const int w = size.width();
+    std::vector<float> edge(size_t(w) + 2);
+    std::vector<std::pair<double, double>> spans;
+    std::vector<int> at;                                   // the band each shape has come to. Further down is higher up the totem.
+    for (const Shape &f : shapes_) at.push_back(int(f.bands.size()) - 1);
+    for (int row = 0; row < size.height(); ++row) {
+        std::fill(edge.begin(), edge.end(), 0.f);
+        bool any = false;
+        for (int k = 0; k < fine; ++k) {
+            const double y = ((row + (k + 0.5) / fine) / s + on.y() - view.panY) / zoom;
+            spans.clear();
+            for (size_t i = 0; i < shapes_.size(); ++i) {
+                const Shape &f = shapes_[i];
+                const double h = (y - f.foot) / reach, was = f.foot - h / f.up;
+                while (at[i] >= 0 && was < f.bands[size_t(at[i])].top()) --at[i];
+                if (h < 0 || at[i] < 0 || was >= f.bands[size_t(at[i])].bottom()) continue;
+                const QRectF &b = f.bands[size_t(at[i])];
+                const auto px = [&](double x) { return std::clamp(((x + h * lean) * zoom + view.panX - on.x()) * s, 0.0, double(w)); };
+                const double a = px(b.left()), z = px(b.right());
+                if (z > a) spans.push_back({a, z});
+            }
+            if (spans.empty()) continue;
+            any = true;
+            std::sort(spans.begin(), spans.end());         // where shadows meet they do not darken twice
+            const auto turn = [&](double x, float by) { const int n = int(x); const float part = float(x - n); edge[size_t(n)] += by * (1 - part); edge[size_t(n) + 1] += by * part; };
+            double a = spans[0].first, z = spans[0].second;
+            for (const auto &[l, r] : spans) { if (l > z) { turn(a, 1); turn(z, -1); a = l; } z = std::max(z, r); }
+            turn(a, 1);
+            turn(z, -1);
+        }
+        QRgb *out = reinterpret_cast<QRgb *>(shade_.scanLine(row));
+        if (!any) { std::fill(out, out + w, 0u); continue; }
+        float cover = 0;
+        for (int x = 0; x < w; ++x) { cover += edge[size_t(x)]; out[x] = tone[std::clamp(int(cover * (255.f / fine) + 0.5f), 0, 255)]; }
+    }
+}
+
+// The ground that shadows lie on. They do not lie on the sky.
+QRegion Canvas::shaded() const { return earth() & (shadow_ & QRectF(rect())).toAlignedRect().adjusted(-1, -1, 1, 1); }
+
+QRegion Canvas::earth() const {
+    QRegion below;
     for (const Ground &g : ground()) {
         const auto side = [&](double x) { return int(std::lround(std::clamp(toScreen(QPointF(x, 0)).x(), -9.0, width() + 9.0))); };
         const int top = int(std::lround(std::clamp(toScreen(QPointF(0, g.y)).y(), 0.0, height() + 9.0)));
         below += QRect(side(g.from), top, side(g.to) - side(g.from), height() - top) & rect();
     }
+    return below;
+}
+
+// Land and shadows.
+void Canvas::paintEarth(QPainter &p, const Light &k) const {
+    paintLand(p, &k);
+    const QRegion ground = shaded() & clip_;
+    if (ground.isEmpty() || shade_.isNull()) return;
     p.save();
-    p.setClipRegion(below, p.hasClipping() ? Qt::IntersectClip : Qt::ReplaceClip);
-    paintShadows(p, k);
+    p.setClipRegion(ground, p.hasClipping() ? Qt::IntersectClip : Qt::ReplaceClip);
+    p.drawImage(shadeAt_, shade_);
     p.restore();
 }
 
-// At rest the scene only changes with the view, the hour and the totems themselves, so a picture of it is kept, and a note
-// repaints no more than the rows it is heard in.
+// At rest the totems only change with the view, the hour and themselves, so a picture of them is kept, and a note repaints no
+// more than the rows it is heard in. The sky, the sun, the land and the shadows behind them are drawn every time.
 void Canvas::paintResting(QPainter &q) {
     resting_ = true;
     for (const NodeId &id : std::as_const(view.zOrder))
@@ -756,45 +826,48 @@ void Canvas::paintScene(QPainter &p) {
     const QRegion all = clip_;
     const double s = devicePixelRatioF();
     const auto show = [&](const QPixmap &from, const QRegion &part) { for (const QRect &r : part) p.drawPixmap(QRectF(r), from, QRectF(r.x() * s, r.y() * s, r.width() * s, r.height() * s)); };
-    const bool anew = moving || stale_ || !(want == scene_) || still_.isNull();
-    if (anew) { seen_ = hour_; strip_ = -1; }
+    const bool anew = moving || stale_ || !(want == scene_);
+    const qint64 t = realTime().steadyNs();
+    bool make = !layered_ && t - anewAt_ > 80000000;
+    if (anew) {
+        make = t - anewAt_ > 150000000;                    // not while the view is on the move, for every frame would make it again
+        layered_ = false;
+        anewAt_ = t;
+        scene_ = want;
+        stale_ = moving;
+        seen_ = skyHour_ = hour_;
+        strip_ = -1;
+        shapeShadows();
+        castShadows();
+        if (!(QRegion(rect()) - all).isEmpty()) update();
+    }
     const Light k = light(seen_);
     tint_ = k.tint;
     lean_ = k.lean;
-    if (anew) {
-        // While the view is on the move, every frame is drawn in one go, sun and all. dawnStep() asks for the layers once it is still.
-        const qint64 t = realTime().steadyNs();
-        layered_ = t - anewAt_ > 150000000;
-        anewAt_ = t;
-        for (QPixmap *m : {&sky_, &land_, &still_}) {
-            if (m->size() != size() * s) *m = QPixmap(size() * s);
-            m->setDevicePixelRatio(s);
-        }
+    if (make) {
+        if (totems_.size() != size() * s) totems_ = QPixmap(size() * s);
+        totems_.setDevicePixelRatio(s);
+        totems_.fill(Qt::transparent);
         clip_ = QRegion(rect());
-        if (!layered_) { QPainter q(&still_); paintSky(q, k); paintHeavens(q); paintEarth(q, k); paintResting(q); }
-        else {
-            land_.fill(Qt::transparent);
-            { QPainter q(&sky_); paintSky(q, k); }
-            { QPainter q(&land_); paintEarth(q, k); paintResting(q); }
-            QPainter q(&still_);
-            q.drawPixmap(0, 0, sky_);
-            q.drawPixmap(0, 0, land_);
-        }
+        { QPainter q(&totems_); paintResting(q); }
         clip_ = all;
-        scene_ = want;
-        stale_ = moving;
+        layered_ = true;
     }
-    // The sun and the moon go between the sky and the land, so only there is the picture put together anew.
-    const QRegion open = layered_ ? heavens() & all : QRegion();
-    show(still_, all - open);
-    if (!open.isEmpty()) {
-        show(sky_, open);
+    const Light behind = light(skyHour_);
+    if (const QRegion sky = all - earth(); !sky.isEmpty()) {                             // not where the ground hides it
         p.save();
-        p.setClipRegion(open, Qt::IntersectClip);
-        paintHeavens(p);
+        p.setClipRegion(sky, Qt::ReplaceClip);
+        paintSky(p, behind);
+        if (sky.intersects(heavens())) paintHeavens(p);
         p.restore();
-        show(land_, open);
     }
+    paintEarth(p, behind);
+    if (layered_) {                                        // only where there is something on it: Qt spreads large blends over every core, which the sound server needs too
+        QRegion filled;
+        for (const Root &r : doc().roots) filled += px((handled(r.id) ? handled(r.id)->bounds() | layoutOf(r.id).bounds() : layoutOf(r.id).bounds()).translated(r.x, r.y).adjusted(-90, -60, 170, 60)).adjusted(-12, -12, 12, 12);
+        show(totems_, all & filled);
+    }
+    else paintResting(p);
     // Whatever is sounding or being read, over its own bed.
     if ((tick_ >= 0 || !strikes_.isEmpty()) && !calm_ && !moving) {
         sounded_ = true;

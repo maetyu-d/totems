@@ -94,7 +94,7 @@ You can also drag empty canvas, scroll with two fingers, or pinch. A mouse wheel
 
 An armed totem stands: it has a thick side and a stone plinth, and the ground rises to meet it wherever you put it. A parked one lies flat and dim, half in the earth if there is ground there. Arm or park it and it gets up or lies down, without changing its place. The map at the bottom right shows the same land, so what is playing makes the skyline.
 
-With carved totems, one light falls on everything and follows how loud the music is: dawn when it is quiet or stopped, then day, dusk, and night at its loudest. The sun glides across the sky, and the moon comes up as it sets. They move by the beat, so a faster tempo moves them faster. Going from dawn to full night takes at least 20 bars of four beats. When you stop, the sun glides back to dawn. **Reduced Motion** holds it at day.
+With carved totems, one light falls on everything and follows how loud the music is: dawn when it is quiet or stopped, then day, dusk, and night at its loudest. The sun glides across the sky, and the moon comes up as it sets. The shadows and the colours of the sky go with them. They all move by the beat, so a faster tempo moves them faster. Going from dawn to full night takes at least 20 bars of four beats. When you stop, the sun glides back to dawn. **Reduced Motion** holds it at day.
 
 Press **G**, or choose **Edit, Stand on Level Ground**, to stand every armed totem on one line with the parked ones lying below. This moves them, and Undo puts them back.
 

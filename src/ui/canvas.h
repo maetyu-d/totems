@@ -3,6 +3,7 @@
 #include <optional>
 #include "ui/layout.h"
 #include "ui/performance.h"
+#include <QImage>
 #include <QElapsedTimer>
 #include <QWidget>
 #include <memory>
@@ -67,6 +68,8 @@ public:
     static int kindOf(const QString &operation);   // which paint its panel has
     QColor panelOf(int kind, bool inner, bool dim) const;
     double seenHour() const { return seen_; }
+    double skyHour() const { return skyHour_; }
+    QRectF shadowBounds() const { return shadow_; }
     static void sail(double &hour, double &pace, double goal, double beats);
     QPointF sunAt(double hour) const;
     QPointF moonAt(double hour) const;
@@ -229,7 +232,7 @@ private:
     int edge() const;                              // pixels of light and shade round a block, 0 when flat or tiny
     int slab(double stood = 1) const;              // pixels of side showing under a whole totem
     bool rising() const;                           // some totem is on its way up or down
-    struct Light { QColor top, low, far, near, turf, bed, tint; double lean, reach, dark, night; };
+    struct Light { QColor top, low, far, near, turf, bed, tint; double lean, dark, night; };
     Light light(double hour) const;
     void listen(const Report &);                   // the hour follows how loud it is
     void rest();
@@ -241,7 +244,11 @@ private:
     static bool ridge(const Document &, const RootLayout &, int box);
     void paintCarved(QPainter &, const Document &, const RootLayout &, QPointF origin, double alpha, const NodeId &ghost, bool dim, int from, int depth) const;
     void paintSky(QPainter &, const Light &) const;
-    void paintShadows(QPainter &, const Light &) const;
+    void shapeShadows();
+    void castShadows();
+    static QPointF slant(double hour);
+    QRegion earth() const;                         // the ground, which nothing behind it shows through
+    QRegion shaded() const;                        // where they lie
     void paintEarth(QPainter &, const Light &) const;
     void paintHeavens(QPainter &) const;           // the sun and the moon
     QRegion heavens() const;                       // where they are
@@ -260,14 +267,21 @@ private:
     mutable QHash<quint64, QBrush> grains_;
     struct Scene { QSize size; double dpr = 0, zoom = 0, x = 0, y = 0; bool calm = false, mono = false, hushed = false; NodeId chosen, over, lifted; bool operator==(const Scene &) const = default; };
     Scene scene_;
-    QPixmap sky_, land_, still_;                   // the sky, all that stands before it, and both together
-    QPixmap nextSky_, nextLand_, next_;            // the same in the coming light
+    QPixmap totems_, next_;                        // every totem at rest, and the same in the coming light
+    struct Shape { double foot, up; std::vector<QRectF> bands; };
+    std::vector<Shape> shapes_;                    // what casts a shadow
+    QRectF shadow_;                                // where the shadows reach at hour_, on the canvas or off it
+    QImage shade_;                                 // and as much of them as is on it
+    QPoint shadeAt_;
+    QPointF cast_;                                 // the slant they were cast at
+    double tall_ = 0;                              // the tallest of shapes_
     double goal_ = 0, pace_ = 0;                   // the hour the music asks for, and how fast hour_ is going there, a beat
     qint64 sailedAt_ = 0, anewAt_ = 0;
-    bool layered_ = false;                         // sky_ and land_ are those of still_, which then has no sun in it
+    bool layered_ = false;                         // totems_ is up to date
     mutable QPixmap halo_;
     mutable bool haloMono_ = false;
-    double seen_ = 0, coming_ = 0;                 // the hours of still_ and next_
+    double seen_ = 0, coming_ = 0;                 // the hours of totems_ and next_
+    double skyHour_ = 0;                           // of the colours of the sky and the land
     int strip_ = -1;                               // of next_, to be drawn next
     QTimer dawn_;
     bool stale_ = true;

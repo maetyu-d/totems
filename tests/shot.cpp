@@ -42,14 +42,21 @@ int main(int argc, char **argv) {
         if (qEnvironmentVariableIsSet("TOTEMS_LIVE")) w.perf.session.setFrozen(false);
         w.perf.play();
         qint64 told = 0;
-        double leap = 0;
+        double leap = 0, slip = 0, shift = 0, sky = c->skyHour();
+        QRectF shade = c->shadowBounds();
         QPointF last = c->sunAt(c->hour());
         const bool trace = qEnvironmentVariableIsSet("TOTEMS_HOUR");
         if (!QTest::qWaitFor([&] {
             const QPointF sun = c->sunAt(c->hour());
             leap = std::max(leap, QLineF(last, sun).length());
             last = sun;
-            if (trace && c->tick() >= told) { std::printf("tick %lld hour %.3f drawn %.3f sun %.0f,%.0f most in a frame %.2f px\n", c->tick(), c->hour(), c->seenHour(), sun.x(), sun.y(), leap); told += 32; }
+            const QRectF now = c->shadowBounds();
+            if (!shade.isEmpty()) slip = std::max({slip, std::abs(now.left() - shade.left()), std::abs(now.right() - shade.right()), std::abs(now.bottom() - shade.bottom())});
+            if (trace && !shade.isEmpty() && std::max({std::abs(now.left() - shade.left()), std::abs(now.right() - shade.right()), std::abs(now.bottom() - shade.bottom())}) > 3) std::printf("  tick %lld: shadows from %.0f..%.0f, down to %.0f, to %.0f..%.0f, down to %.0f\n", c->tick(), shade.left(), shade.right(), shade.bottom(), now.left(), now.right(), now.bottom());
+            shade = now;
+            shift = std::max(shift, std::abs(c->skyHour() - sky));
+            sky = c->skyHour();
+            if (trace && c->tick() >= told) { std::printf("tick %lld hour %.3f drawn %.3f sun %.0f,%.0f most in a frame: sun %.2f px, shadows %.2f px, sky %.4f\n", c->tick(), c->hour(), c->seenHour(), sun.x(), sun.y(), leap, slip, shift); told += 32; }
             return c->tick() >= std::max(8, qEnvironmentVariableIntValue("TOTEMS_SHOT_TICK"));
         }, 60000)) return 1;
     }

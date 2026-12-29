@@ -198,7 +198,7 @@ void Canvas::projectLoaded(const ViewState &v, bool fit) {
     shown_ = {};                                           // another project: nothing in it has been moved or worked on yet
     wornAt_.clear();
     rest();
-    hour_ = seen_ = pace_ = 0;                             // another piece begins at dawn
+    hour_ = seen_ = skyHour_ = pace_ = 0;                             // another piece begins at dawn
     selected_ = {};
     refresh();
     if (fit) frame(true);

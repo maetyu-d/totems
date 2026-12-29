@@ -639,6 +639,7 @@ private Q_SLOTS:
         QCOMPARE(u.c->screenRect(inner), where);
     }
     // Only what moves is repainted, so what is on the screen must stay what a whole repaint would give.
+    // Carved totems are blended with what is behind them, which may round differently by a level or two.
     void strikesRepaintWhatTheyMove() {
         for (const auto &[name, carved] : {std::pair{"1-first-gesture", true}, {"3-rotating-list", true}, {"4-acid", true}, {"1-first-gesture", false}, {"4-acid", false}}) {
             Ui u(name);
@@ -656,7 +657,7 @@ private Q_SLOTS:
                 const QImage whole = u.w->grab().toImage().convertToFormat(QImage::Format_RGB32);
                 QCOMPARE(screen.size(), whole.size());
                 QRect wrong;
-                for (int y = 0; y < whole.height(); ++y) for (int x = 0; x < whole.width(); ++x) if (screen.pixel(x, y) != whole.pixel(x, y)) wrong |= QRect(x, y, 1, 1);
+                for (int y = 0; y < whole.height(); ++y) for (int x = 0; x < whole.width(); ++x) if (const QRgb a = screen.pixel(x, y), b = whole.pixel(x, y); a != b && (!carved || std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)), std::abs(qBlue(a) - qBlue(b))}) > 2)) wrong |= QRect(x, y, 1, 1);
                 if (!wrong.isEmpty() && qEnvironmentVariableIsSet("SHOW")) { screen.save(qEnvironmentVariable("SHOW") + "-screen.png"); whole.save(qEnvironmentVariable("SHOW") + "-whole.png"); }
                 QVERIFY2(wrong.isEmpty(), qPrintable(QStringLiteral("%1, look %2, tick %3: %4,%5 %6x%7").arg(name).arg(i).arg(u.c->tick()).arg(wrong.x()).arg(wrong.y()).arg(wrong.width()).arg(wrong.height())));
                 moved += whole != last;
@@ -754,14 +755,25 @@ private Q_SLOTS:
         u.w->perf.play();
         // The sun is looked at as often as it is drawn: it never leaves its place by more than a hand's breadth of pixels.
         QPointF last = u.c->sunAt(u.c->hour());
-        double leap = 0;
-        const auto watch = [&] { const QPointF now = u.c->sunAt(u.c->hour()); leap = std::max(leap, QLineF(last, now).length()); last = now; };
+        double leap = 0, slip = 0, shift = 0, sky = u.c->skyHour();
+        QRectF shade;
+        const auto watch = [&] {
+            const QRectF cast = u.c->shadowBounds();
+            if (!shade.isEmpty()) slip = std::max({slip, std::abs(cast.left() - shade.left()), std::abs(cast.right() - shade.right()), std::abs(cast.bottom() - shade.bottom())});
+            shade = cast;
+            shift = std::max(shift, std::abs(u.c->skyHour() - sky));
+            sky = u.c->skyHour();
+            const QPointF now = u.c->sunAt(u.c->hour()); leap = std::max(leap, QLineF(last, now).length()); last = now;
+        };
         QTRY_VERIFY_WITH_TIMEOUT((QTest::qWait(8), watch(), u.c->hour() > 0.15), 9000);
         QTRY_VERIFY_WITH_TIMEOUT(u.c->seenHour() > 0.13, 3000);      // and the picture keeps up
         u.w->perf.stop();
         QTRY_VERIFY_WITH_TIMEOUT((QTest::qWait(8), watch(), u.c->hour() == 0.0), 15000);                      // back the way it came, not at once
         QVERIFY2(leap > 0 && leap < 12, qPrintable(QString::number(leap)));
+        QVERIFY2(slip > 0 && slip < 6, qPrintable(QString::number(slip)));                                       // the shadows go with it, and so does the sky
+        QVERIFY2(shift > 0 && shift < 0.02, qPrintable(QString::number(shift)));
         QTRY_COMPARE(u.c->seenHour(), 0.0);
+        QCOMPARE(u.c->skyHour(), 0.0);
         // Made a strip at a time, the picture is the same as one made in one go.
         QTest::qWait(400);
         const QImage strips = u.c->grab().toImage();
