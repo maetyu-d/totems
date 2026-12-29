@@ -36,6 +36,11 @@ EditError setInstrument(Document &, const Registry &, const NodeId &instrument, 
 EditError setArmed(Document &, const Registry &, const NodeId &root, bool armed);
 EditError setRootPosition(Document &, const NodeId &root, QPointF);
 EditError shiftRoot(Document &, const NodeId &root, int delta);
+// Poles: a run may stand on another. It goes on top of whatever pole `lower` is in, with everything standing on it.
+EditError stackRoot(Document &, const NodeId &upper, const NodeId &lower);
+NodeId riderOf(const Document &, const NodeId &root);      // what stands directly on this one
+QList<NodeId> poleFrom(const Document &, const NodeId &root);   // this one and everything above it, upwards
+void tidyPoles(Document &);                                // drop links that lead nowhere, round in circles, or to a taken place
 
 // References whose existing binding would become a different one. Unbound references are not included.
 QList<NodeId> reboundReferences(const BindingMap &before, const Document &after);

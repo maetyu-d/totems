@@ -33,6 +33,7 @@ QString roleName(Role r) {
     case Role::Declaration: return QStringLiteral("name");
     case Role::ListTarget: return QStringLiteral("list target");
     case Role::NumberTarget: return QStringLiteral("number target");
+    case Role::RunTarget: return QStringLiteral("totem target");
     case Role::None: break;
     }
     return QStringLiteral("nothing");
@@ -68,8 +69,16 @@ const QList<OpInfo> &operators() {
         {Op::Map, "map", {R::Closure, R::List}, R::None, 0, Kind::List, false, "Lists", "Apply a function to every item", "(map (lambda (x) x) ?)"},
         {Op::Rand, "rand", {R::Number, R::Number}, R::None, 0, Kind::Number, false, "Arithmetic", "A repeatable random number between two bounds", "(rand 0 1)"},
         {Op::Play, "play", {R::Instrument}, R::Control, 0, Kind::Unit, true, "Sound", "Play one note at this tick", "(play sine)"},
-        {Op::Rotate, "rotate", {R::ListTarget, R::Integer}, R::None, 0, Kind::Unit, true, "Edits", "Rotate a list in this Run by k places", "(rotate ? 1)"},
-        {Op::Swap, "swap", {R::NumberTarget, R::NumberTarget}, R::None, 0, Kind::Unit, true, "Edits", "Exchange two numbers in this Run", "(swap ? ?)"},
+        {Op::Rotate, "rotate", {R::ListTarget, R::Integer}, R::None, 0, Kind::Unit, true, "Edits", "Rotate a list, here or in another totem, by k places", "(rotate ? 1)"},
+        {Op::Swap, "swap", {R::NumberTarget, R::NumberTarget}, R::None, 0, Kind::Unit, true, "Edits", "Exchange two numbers, here or in other totems", "(swap ? ?)"},
+        {Op::Heard, "heard", {R::RunTarget}, R::None, 0, Kind::Bool, false, "Totems", "Did that totem play on the tick before this one", "(heard ?)"},
+        {Op::Since, "since", {R::RunTarget}, R::None, 0, Kind::Number, false, "Totems", "Ticks since that totem last played; a million if it has not", "(since ?)"},
+        {Op::Below, "below", {}, R::None, 0, Kind::Bool, false, "Totems", "Does the totem this one stands on play now", "(below)"},
+        {Op::Share, "share", {R::Bindings}, R::None, 0, Kind::Unit, true, "Totems", "Name values for every totem to use", "(share ((x ?)))"},
+        {Op::Wake, "wake", {R::RunTarget}, R::None, 0, Kind::Unit, true, "Edits", "Arm a totem from the next tick", "(wake ?)"},
+        {Op::Park, "park", {R::RunTarget}, R::None, 0, Kind::Unit, true, "Edits", "Park a totem from the next tick", "(park ?)"},
+        {Op::Trade, "trade", {R::ListTarget, R::ListTarget}, R::None, 0, Kind::Unit, true, "Edits", "Exchange two lists, here or in other totems", "(trade ? ?)"},
+        {Op::Handover, "handover", {R::ListTarget, R::ListTarget, R::PositiveInteger}, R::None, 0, Kind::Unit, true, "Edits", "Exchange two lists this many ticks from now, on the beat, in full view", "(handover ? ? 16)"},
     };
     return table;
 }
@@ -101,7 +110,8 @@ const BuiltinInfo *findBuiltin(const QString &name) {
 }
 
 bool isReserved(const QString &n) {
-    return findOperator(n) || findBuiltin(n) || n == u"true" || n == u"false" || n == u"target";
+    const OpInfo *o = findOperator(n);
+    return (o && o->op < Op::Heard) || findBuiltin(n) || n == u"true" || n == u"false" || n == u"target";
 }
 
 bool isIdentifier(const QString &n) {

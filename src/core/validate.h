@@ -10,7 +10,7 @@ namespace totems {
 struct PNode {
     Op op = Op::Number;
     double num = 0;          // literal value, boolean, or control index
-    qint32 ref = -1;         // Local: declaration node. Play: instrument index
+    qint32 ref = -1;         // Local: declaration node. Play: instrument index. Ground: import index. Target: index into aims, -1 when missing
     quint32 first = 0;       // children live in Links::slots[first, first + count)
     quint16 count = 0;
 };
@@ -28,9 +28,12 @@ struct Program {
     std::vector<quint32> slotOwner;   // slot -> owning node; ownership of slots never changes
     std::vector<Role> slotRole;
     std::vector<InstrumentPtr> instruments;
-    QHash<NodeId, quint32> targets;   // every node that an edit in this root names
+    struct Import { NodeId root, decl; QString name; };
+    std::vector<Import> imports;      // names used here that another totem, or this one, shares
+    std::vector<NodeId> aims;         // what the targets here point at, in any totem
+    QHash<NodeId, quint32> shares;    // declaration -> binding node, for the names this one shares
+    QHash<NodeId, quint32> targets;   // every list and number, which an edit anywhere may name
     std::shared_ptr<const Links> initial;
-    bool hasEdits = false;
 };
 using ProgramPtr = std::shared_ptr<const Program>;
 
@@ -44,6 +47,11 @@ struct RootCheck {
 using BindingMap = QHash<NodeId, NodeId>;
 BindingMap resolveBindings(const Document &);
 void resolveBindings(const Document &, const NodeId &root, BindingMap *out);
+// Names shared between totems. One standing on another shares only with those above it; any other shares with everyone.
+struct SharedName { NodeId root, decl; QString name; };
+QList<SharedName> sharedNames(const Document &);
+QHash<QString, SharedName> namesReaching(const Document &, const QList<SharedName> &, const NodeId &root);
+
 // Declarations visible to an expression at this position, innermost first.
 QList<NodeId> scopeAt(const Document &, const NodeId &node);
 

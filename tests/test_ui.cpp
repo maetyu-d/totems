@@ -67,6 +67,17 @@ struct Ui {
         QCOMPARE(c->chooser()->visibleLabels()[0], q);
         key(Qt::Key_Return);
     }
+    void load(Document d) {                    // as a file, so that it is checked on the way in
+        d.allowEdits = true;
+        QFile f(data.filePath("made.totems"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(saveProject({d, {}, instrumentsUsed(d, Registry::builtin()), {}}));
+        f.close();
+        QVERIFY(w->openFile(f.fileName(), true));
+        settle();
+        c->frame(true);
+    }
+    QRectF bounds(const NodeId &root) const { const Root *r = doc().root(root); return c->layoutOf(root).bounds().translated(r->x, r->y); }
     QString text(int root = 0) const { return toScheme(doc(), doc().roots.value(root).id); }
     QList<quint64> ticks() const { QList<quint64> t; for (const auto &h : heard) t << h.first; return t; }
 };
@@ -605,7 +616,7 @@ private Q_SLOTS:
         QVERIFY(bright[6] > 2.5 * bright[3] && bright[6] > 6 * bright[4]);
         QVERIFY(when["pulse"].contains(448) && !loud[6].contains("sine") && loud[9].contains("sine") && loud[9].contains("pad"));
         // The level lists show the present section.
-        const RootLayout &l = u.c->layoutOf(u.doc().roots[0].id);
+        const RootLayout &l = u.c->layoutOf(u.doc().roots[1].id);
         QVERIFY(std::any_of(l.boxes.begin(), l.boxes.end(), [](const Box &b) { return b.stepped && b.hold == 64; }));
     }
     void reliefIsOnlySkinDeep() {
@@ -743,7 +754,7 @@ private Q_SLOTS:
             Ui u(name);
             const auto land = u.c->ground();
             for (size_t i = 1; i < land.size(); ++i) QCOMPARE(land[i].from, land[i - 1].to);
-            for (const Root &r : u.doc().roots) if (r.armed) {
+            for (const Root &r : u.doc().roots) if (r.armed && r.on.isNull()) {
                 const QRectF b = u.c->layoutOf(r.id).bounds().translated(r.x, r.y);
                 const auto under = std::find_if(land.begin(), land.end(), [&](const Canvas::Ground &g) { return b.center().x() < g.to; });
                 QVERIFY(under->from <= b.left() && under->to >= b.right() && under->y > b.bottom() && under->y < b.bottom() + 20);
@@ -780,6 +791,208 @@ private Q_SLOTS:
         u.c->setReducedMotion(true);
         u.c->trigger("arm");
         QCOMPARE(u.c->stood(second), 1.0);                          // at once
+    }
+    void polesAreBuiltByHand() {
+        Ui u(nullptr);
+        Document d = docOf({"(run (when (zmod clock 4) (play pulse)))", "(run (when (below) (play sine)))", "(run (play sine))"});
+        for (int i = 0; i < 3; ++i) { d.roots[i].x = i * 420; d.roots[i].y = 300; }
+        u.load(d);
+        const NodeId base = u.doc().roots[0].id, mid = u.doc().roots[1].id, top = u.doc().roots[2].id;
+        const auto grip = [&](const NodeId &id) { return u.pos(id); };
+        const auto stands = [&](const NodeId &up, const NodeId &down) {
+            const QRectF a = u.bounds(up), b = u.bounds(down);
+            QCOMPARE(u.doc().root(up)->on, down);
+            QVERIFY(std::abs(a.bottom() - (b.top() - 10)) <= 1);
+            QVERIFY(std::abs(a.center().x() - b.center().x()) <= 1);
+        };
+        // Let go over the head of another: it stands there, and it hears at once.
+        u.drag(grip(mid), grip(base) + QPoint(6, 0));
+        stands(mid, base);
+        u.drag(grip(top), grip(mid) + QPoint(6, 0));
+        stands(top, mid);
+        // The base takes the pole with it, and a change of size is taken up.
+        u.drag(grip(base), grip(base) + QPoint(90, 40));
+        stands(mid, base);
+        stands(top, mid);
+        u.c->select(mid);
+        u.c->trigger("collapse");
+        stands(top, mid);
+        u.c->setTextScale(1.5);
+        stands(mid, base);
+        stands(top, mid);
+        u.c->setTextScale(1);
+        u.key(Qt::Key_G);
+        stands(mid, base);
+        QCOMPARE(int(u.c->ground().size()), 3);                      // one foot on the ground
+        // Off again, with what stands on it; and one step back.
+        u.c->select(mid);
+        QVERIFY(u.c->trigger("unstack"));
+        QVERIFY(u.doc().root(mid)->on.isNull());
+        stands(top, mid);
+        QVERIFY(!u.bounds(mid).intersects(u.bounds(base)));
+        u.c->trigger("undo");
+        stands(mid, base);
+        // By keyboard, too.
+        u.c->select(top);
+        u.c->trigger("unstack");
+        u.c->select(top);
+        QVERIFY(u.c->trigger("stack"));
+        QVERIFY(u.c->statusText().contains("stand on"));
+        u.click(u.pos(base));                                        // any part of the pole will do
+        stands(top, mid);
+        QVERIFY(!u.c->busy());
+        // Beside, it only moves.
+        u.drag(grip(top), grip(base) + QPoint(220, 60));
+        QVERIFY(u.doc().root(top)->on.isNull());
+    }
+    void pointsIntoOtherTotems() {
+        Ui u(nullptr);
+        Document d = docOf({"(run (when (zmod clock 4) (play pulse)))", "(run (play sine :freq (at (list 100 200 300) clock)))"});
+        d.roots[1].x = 420;
+        u.load(d);
+        u.c->select(u.doc().roots[1].id);
+        u.c->trigger("new");
+        u.choose("if");
+        u.key(Qt::Key_Return);
+        u.choose("heard");
+        u.key(Qt::Key_Return);
+        u.choose(QStringLiteral("Pick a target…"));
+        QVERIFY(u.c->busy());
+        u.click(u.pos(u.at({0, 1})));                                // anywhere on the other one
+        QVERIFY(!u.c->busy());
+        QVERIFY2(u.text(1).contains("(if (heard (target t-" + u.doc().roots[0].id.toString(QUuid::WithoutBraces) + "))"), qPrintable(u.text(1)));
+        QCOMPARE(u.c->links().size(), 1);
+        QVERIFY(u.c->links()[0].kind == Canvas::Link::Heard && u.c->links()[0].from == u.doc().roots[0].id);
+        QCOMPARE(targetLabel(u.doc(), u.doc().roots[0].id), "pulse");
+        // A list in another totem, from there.
+        u.c->select(u.doc().roots[0].id);
+        u.c->trigger("new");
+        u.choose("rotate");
+        u.key(Qt::Key_Return);
+        u.choose(QStringLiteral("Pick a target…"));
+        u.click(u.pos(u.at({0, 1, 0, 0}, 1)));
+        QCOMPARE(u.c->links().size(), 2);
+        // A shared name is offered everywhere, and every use can be followed to it.
+        u.c->select(u.doc().roots[0].id);
+        u.c->trigger("new");
+        u.choose("share");
+        u.key(Qt::Key_Return);
+        u.type("250");
+        u.key(Qt::Key_Return);
+        QVERIFY2(u.text().contains("(share ((x 250)))"), qPrintable(u.text()));
+        QVERIFY(u.c->setValue(u.at({0, 1, 0, 0, 1}, 1), "x"));
+        QCOMPARE(u.c->links().size(), 3);
+        u.settle();
+        QVERIFY(u.c->problemAt(u.at({0, 1, 0, 0, 1}, 1)).isEmpty());
+        u.c->select(u.doc().roots[0].id);
+        u.c->trigger("new");
+        u.choose("share");
+        QVERIFY2(u.text().contains("(share ((x2 ?)))"), qPrintable(u.text()));       // not the same name twice
+    }
+    void whatPassesBetweenIsSeen() {
+        Ui u(nullptr);
+        Document d = linked({"(run (share ((n (at (list 100 200) clock)))) (when (= clock 6) (trade (target a) (target b))) (play sine :freq (at (list 100 200 300) clock)))",
+                             "(run (when (heard (target one)) (play sine :freq n)) (play pulse :freq (at (list 700 800 900 1000) clock)))"},
+                            {{"a", {0, 2, 1, 0, 0}}, {"b", {1, 1, 1, 0, 0}}, {"one", {0}}});
+        d.roots[1].x = 520;
+        u.load(d);
+        QCOMPARE(u.c->links().size(), 3);
+        const auto kind = [&](Canvas::Link::Kind k) { for (const auto &l : u.c->links()) if (l.kind == k) return l; return Canvas::Link{}; };
+        const QImage still = u.c->grab().toImage();
+        u.w->perf.session.setFrozen(false);
+        u.w->perf.play();
+        QTRY_VERIFY(u.c->lit(kind(Canvas::Link::Heard)) && u.c->lit(kind(Canvas::Link::Shared)));
+        QTRY_VERIFY_WITH_TIMEOUT(u.c->lit(kind(Canvas::Link::Edits)), 4000);
+        QVERIFY(u.c->unsettled());                                   // the lists are on their way
+        QTest::qWait(850);
+        if (const QByteArray to = qgetenv("TOTEMS_GRAB"); !to.isEmpty()) u.w->grab().save(QString::fromLocal8Bit(to));
+        QTRY_VERIFY_WITH_TIMEOUT(!u.c->unsettled(), 5000);
+        QVERIFY(u.text().contains("700 800 900 1000") && u.text(1).contains("100 200 300"));
+        u.w->perf.stop();
+        QTRY_VERIFY(u.w->perf.stopped());
+        QTRY_VERIFY_WITH_TIMEOUT(!u.c->lit(kind(Canvas::Link::Heard)), 2000);
+        // Quiet with reduced motion, and nothing at all in the flat look.
+        u.c->setReducedMotion(true);
+        u.w->perf.play();
+        QTRY_VERIFY(u.c->tick() >= 1);
+        for (const auto &l : u.c->links()) QVERIFY(!u.c->lit(l));
+        u.w->perf.stop();
+        QTRY_VERIFY(u.w->perf.stopped());
+        u.c->setRelief(false);
+        QVERIFY(!u.c->unsettled());
+        Q_UNUSED(still);
+    }
+    void aHandoverLandsWithTheSound() {
+        Ui u(nullptr);
+        Document d = linked({"(run (when (= clock 2) (handover (target a) (target b) 8)) (play sine :freq (at (list 100 200 300) clock)))", "(run (play pulse :freq (at (list 700 800 900 1000) clock)))"},
+                            {{"a", {0, 1, 1, 0, 0}}, {"b", {1, 0, 1, 0, 0}}});
+        d.roots[1].x = 520;
+        u.load(d);
+        const QString before = u.text();
+        u.w->perf.session.setFrozen(false);
+        // What is seen at the moment each tick is heard.
+        QHash<quint64, int> flying, landed;
+        QHash<quint64, bool> moved;
+        connect(&u.w->perf, &Performance::cue, u.c, [&](const Report &r) { flying[r.tick] = u.c->flying(); landed[r.tick] = u.c->landed(); moved[r.tick] = u.text() != before; });
+        u.w->perf.play();
+        QTRY_VERIFY_WITH_TIMEOUT(u.c->tick() >= 14, 8000);
+        for (quint64 t = 0; t < 14; ++t) {
+            QCOMPARE(flying[t], t >= 2 && t < 10 ? 2 : 0);
+            QCOMPARE(moved[t], t >= 10);
+        }
+        QCOMPARE(landed[9], 0);
+        QCOMPARE(landed[10], 2);
+        QTRY_VERIFY(!u.c->unsettled() && !u.c->landed());
+        u.w->perf.stop();
+        QTRY_VERIFY(u.w->perf.stopped());
+        // Frozen on the way: the lists are at home again at once, and stay there.
+        u.c->trigger("undo");
+        QCOMPARE(u.text(), before);
+        u.w->perf.session.setFrozen(false);
+        u.w->perf.play();
+        QTRY_VERIFY_WITH_TIMEOUT(u.c->flying() == 2, 4000);
+        u.w->perf.session.setFrozen(true);
+        QTRY_VERIFY_WITH_TIMEOUT(u.c->flying() == 0, 1000);
+        QCOMPARE(u.c->landed(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(u.c->tick() >= 12, 4000);
+        QCOMPARE(u.text(), before);
+        u.w->perf.stop();
+        QTRY_VERIFY(u.w->perf.stopped());
+        // Stopped on the way.
+        u.w->perf.session.setFrozen(false);
+        u.w->perf.play();
+        QTRY_VERIFY_WITH_TIMEOUT(u.c->flying() == 2, 4000);
+        u.w->perf.stop();
+        QTRY_VERIFY(u.w->perf.stopped());
+        QTRY_COMPARE(u.c->flying(), 0);
+        // Nothing moves with reduced motion.
+        u.c->setReducedMotion(true);
+        u.w->perf.play();
+        QTRY_VERIFY(u.c->tick() >= 4);
+        QCOMPARE(u.c->flying(), 0);
+        u.w->perf.stop();
+        QTRY_VERIFY(u.w->perf.stopped());
+    }
+    void acidGuestComesAndGoes() {
+        Ui u("4-acid");
+        const Document before = u.doc();
+        Rig rig(u.doc(), u.w->perf.session.registry());
+        rig.session.setFrozen(false);
+        rig.start();
+        QList<quint64> guest, trades;
+        QHash<quint64, double> bass, clap;
+        const NodeId perc = before.roots[8].id;
+        for (int t = 0; t < 640; ++t) {
+            const Report r = rig.tick();
+            QVERIFY2(r.diagnostics.isEmpty(), r.diagnostics.isEmpty() ? "" : qPrintable(r.diagnostics[0].message));
+            for (const Delta &x : r.deltas) if (x.kind == EditRequest::Trade) trades << r.tick;
+            for (const PlayEvent &e : r.events) { if (e.rootId == perc) guest << r.tick; if (e.instrument->key == u"acid") bass[r.tick] = e.control("freq"); }
+        }
+        QVERIFY(!guest.isEmpty() && guest.first() >= 448 && guest.last() < 576);
+        QCOMPARE(trades, (QList<quint64>{32, 96, 160, 224, 288, 352, 416, 480, 544, 608}));         // halfway through each section
+        QVERIFY(qFuzzyCompare(bass[385], bass[401]) && !qFuzzyCompare(bass[385], bass[417]));       // and it is heard
+        QCOMPARE(rig.session.draft().nodes, before.nodes);           // and everything is given back
+        QCOMPARE(rig.session.draft().roots, before.roots);
     }
     void navigatorMovesTheView() {
         Ui u("4-acid");

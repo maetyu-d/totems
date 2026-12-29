@@ -21,6 +21,10 @@ static constexpr qint64 kSlideNs = 240000000;              // a dropped piece fa
 static constexpr double kFall = 0.55;                      // the part of that before it lands
 static constexpr double kPart = 10, kHeld = 9;             // world pixels: room made at a drop, and height of a carried piece
 static constexpr double kPlinth = 14, kApron = 12;         // world pixels: how high, and how far past the totem
+static constexpr double kCollar = 10;                      // stone between two totems in a pole
+static constexpr qint64 kRunNs = 300000000;                // light going from one totem to another
+static constexpr int kFlightBeats = 4;                      // how long a piece takes to go over when nobody called it ahead
+static constexpr qint64 kRingNs = 420000000;               // the mark of a landing
 static constexpr double kStepLift = 4, kMostLift = 11;     // world pixels
 
 Look lookFor(Tag tag, const QString &value, bool odd, bool mono) {
@@ -82,6 +86,7 @@ Canvas::Canvas(Performance *p, QWidget *parent) : QWidget(parent), perf_(p), met
     connect(perf_, &Performance::cue, this, &Canvas::onCue);
     connect(perf_, &Performance::transport, this, [this] {
         if (perf_->running() || perf_->starting()) return;
+        if (!flights_.isEmpty() || !rings_.isEmpty()) { flights_.clear(); rings_.clear(); update(); }
         if (tick_ >= 0) { tick_ = -1; update(); }
         if (flash_.isEmpty() && counts_.isEmpty() && live_.isEmpty() && watched_.isEmpty()) return;
         flash_.clear(); strikes_.clear(); counts_.clear(); live_.clear(); liveTick_.clear(); watched_.clear();
@@ -134,7 +139,9 @@ const Box *Canvas::box(const NodeId &id) const {
 
 void Canvas::refresh() {
     const Document &d = doc();
-    layouts_.removeIf([&](auto it) { return !d.root(it.key()) || !shown_.sameTree(d, it.key()); });
+    if (layouts_.removeIf([&](auto it) { return !d.root(it.key()) || !shown_.sameTree(d, it.key()); }))
+        for (const NodeId &id : std::as_const(crossing_)) layouts_.remove(id);
+    restack();
     shown_ = d;
     view.zOrder.removeIf([&](const NodeId &id) { return d.rootIndex(id) < 0; });
     for (const Root &r : d.roots) if (!view.zOrder.contains(r.id)) view.zOrder << r.id;
@@ -142,11 +149,31 @@ void Canvas::refresh() {
     for (const Root &r : d.roots) if (!stood_.contains(r.id)) stood_.insert(r.id, r.armed ? 1 : 0);   // only a change is seen to happen
     problems_.clear();
     bound_ = resolveBindings(d);
+    links_.clear();
+    crossing_.clear();
+    const auto link = [&](Link::Kind kind, const NodeId &from, const NodeId &to) {
+        if (from == to || from.isNull() || to.isNull()) return;
+        Link l{kind, from, to};
+        if (links_.contains(l)) return;
+        int lanes = 0;
+        for (const Link &o : std::as_const(links_)) { if (o.kind == kind && o.from == from) l.lane = o.lane; lanes = std::max(lanes, o.lane + 1); }
+        if (std::none_of(links_.cbegin(), links_.cend(), [&](const Link &o) { return o.kind == kind && o.from == from; })) l.lane = lanes;
+        links_ << l;
+    };
     for (const Root &r : d.roots) {
         for (const Diagnostic &x : perf_->session.diagnostics(r.id)) if (!problems_.contains(x.node) || x.error) problems_.insert(x.node, x);
         d.walk(r.id, [&](const NodeId &id, const Node &n) {
             if (n.tag == Tag::Reference && !findBuiltin(n.value) && !bound_.contains(id) && !problems_.contains(id))
                 problems_.insert(id, {id, QStringLiteral("Nothing here is named '%1'").arg(n.value), true});
+            if (n.tag == Tag::Reference) {
+                if (const NodeId from = d.rootOf(bound_.value(id)); !from.isNull() && from != r.id) { crossing_.insert(r.id); link(Link::Shared, from, r.id); }
+            } else if (n.tag == Tag::Target) {
+                crossing_.insert(r.id);
+                const NodeId to = NodeId::fromString(n.value), other = d.has(to) ? d.rootOf(to) : NodeId();
+                const QString &op = d.at(d.parent(id)).value;
+                if (d.at(other).value != u"run") return;
+                if (op == u"heard" || op == u"since") link(Link::Heard, other, r.id); else link(Link::Edits, r.id, other);
+            }
         });
     }
     if (!selected_.isNull() && !d.has(selected_)) select({});
@@ -173,10 +200,11 @@ void Canvas::setTextScale(double s) {
     textScale_ = std::clamp(s, 0.75, 2.0);
     metrics_ = std::make_unique<Metrics>(textScale_);
     layouts_.clear();
+    restack();
     update();
 }
 void Canvas::setMonochrome(bool on) { mono_ = on; chooser_->mono = on; update(); }
-void Canvas::setReducedMotion(bool on) { slide_ = {}; parts_.clear(); calm_ = on; counts_.clear(); flash_.clear(); strikes_.clear(); update(); }
+void Canvas::setReducedMotion(bool on) { slide_ = {}; parts_.clear(); calm_ = on; flights_.clear(); rings_.clear(); for (auto &l : lit_) l.clear(); counts_.clear(); flash_.clear(); strikes_.clear(); update(); }
 
 void Canvas::setHelpers(bool on) { helpers_ = on; placeNavigator(); over_ = overMark_ = {}; overQuick_.clear(); update(); }
 
@@ -362,7 +390,8 @@ std::vector<Canvas::Ground> Canvas::ground() const {
     for (const Root &r : doc().roots) {
         const auto moved = handled(r.id);
         const QRectF b = (moved ? *moved : layoutOf(r.id)).bounds().translated(r.x, r.y);
-        if (r.armed) feet.push_back({b.left() - 3 * kApron, b.right() + 3 * kApron, b.bottom() + kPlinth});
+        const QList<NodeId> pole = r.on.isNull() ? poleFrom(doc(), r.id) : QList<NodeId>();       // only a base meets the ground
+        if (std::any_of(pole.begin(), pole.end(), [this](const NodeId &id) { return doc().root(id)->armed; })) feet.push_back({b.left() - 3 * kApron, b.right() + 3 * kApron, b.bottom() + kPlinth});
         lowest = any ? std::max(lowest, b.bottom()) : b.bottom();
         any = true;
     }
@@ -432,12 +461,181 @@ void Canvas::paintLand(QPainter &p) const {
             p.fillRect(QRect(right - lip, top + lip, lip, std::max(0, foot - top - lip)), cliff);
         }
     }
+    paintRoots(p);
+}
+
+// ---- Between totems -------------------------------------------------------------------------------------------
+
+// Down from the foot of one, along through the earth, and up to the other. Links that start together share the way.
+std::vector<QPointF> Canvas::route(const Link &l, const std::vector<Ground> &land) const {
+    NodeId ends[] = {l.from, l.to};
+    for (NodeId &e : ends) for (int i = 0; i <= doc().roots.size() && doc().root(e) && !doc().root(e)->on.isNull(); ++i) e = doc().root(e)->on;
+    if (ends[0] == ends[1] || !doc().root(ends[0]) || !doc().root(ends[1])) return {};      // within one pole there is no way to go
+    QRectF at[2];
+    double x[2], deep = -1e9;
+    for (int i = 0; i < 2; ++i) {
+        const Root *r = doc().root(ends[i]);
+        at[i] = layoutOf(r->id).bounds().translated(r->x, r->y);
+        x[i] = at[i].center().x() + (l.kind - 1) * 12;
+    }
+    for (const Ground &g : land) if (g.to > std::min(x[0], x[1]) && g.from < std::max(x[0], x[1])) deep = std::max(deep, g.y);
+    deep += 22 + 11 * (l.lane % 12);
+    const auto end = [&](int i) { return toScreen(QPointF(x[i], deep < at[i].center().y() ? at[i].top() : at[i].bottom() + kPlinth)); };
+    const QPointF a = end(0), b = end(1);
+    const double y = toScreen(QPointF(0, deep)).y();
+    return {a, {a.x(), y}, {b.x(), y}, b};
+}
+
+static double lengthOf(const std::vector<QPointF> &way) {
+    double n = 0;
+    for (size_t i = 1; i < way.size(); ++i) n += (way[i] - way[i - 1]).manhattanLength();
+    return n;
+}
+
+// The stretch of a way between two distances along it. Every part runs straight across or straight down.
+static void trace(QPainter &p, const std::vector<QPointF> &way, double from, double to, int wide, const QColor &c) {
+    double done = 0;
+    for (size_t i = 1; i < way.size(); ++i) {
+        const double n = (way[i] - way[i - 1]).manhattanLength(), a = std::max(0.0, from - done), b = std::min(n, to - done);
+        if (n > 0 && b > a) {
+            const QPointF u = (way[i] - way[i - 1]) / n;
+            const QRectF r = QRectF(way[i - 1] + u * a, way[i - 1] + u * b).normalized();
+            p.fillRect(QRect(int(std::floor(r.left() - wide / 2.0)), int(std::floor(r.top() - wide / 2.0)), int(r.width()) + wide, int(r.height()) + wide), c);
+        }
+        done += n;
+    }
+}
+
+void Canvas::paintRoots(QPainter &p) const {
+    if (links_.isEmpty()) return;
+    const std::vector<Ground> land = ground();
+    const QColor rest[] = {QColor(0x46, 0x2c, 0x74), QColor(0x7a, 0x45, 0x0c), QColor(0x5c, 0x55, 0x4e)}, bright[] = {QColor(0xb4, 0x8c, 0xff), QColor(0xff, 0xa8, 0x30), QColor(0xff, 0xff, 0xff)};
+    const auto tone = [this](const QColor &c) { return mono_ ? QColor(qGray(c.rgb()), qGray(c.rgb()), qGray(c.rgb())) : c; };
+    const int wide = std::max(2, int(std::lround(4 * view.zoom)));
+    const qint64 now = litNow_;
+    for (int pass = 0; pass < 2; ++pass)                   // light over earth, whichever is drawn first
+        for (const Link &l : links_) {
+            const auto it = lit_[l.kind].constFind(l.from);
+            if (pass && it == lit_[l.kind].cend()) continue;
+            const std::vector<QPointF> way = route(l, land);
+            if (!pass) { trace(p, way, 0, 1e9, wide, tone(rest[l.kind])); continue; }
+            const double n = lengthOf(way), head = double(now - *it) / double(kRunNs) * 1.4 * n;
+            trace(p, way, std::max(0.0, head - 0.4 * n), std::min(head, n), wide, tone(bright[l.kind]));
+        }
+}
+
+QRegion Canvas::litParts() const {
+    QRegion out;
+    if (std::all_of(std::begin(lit_), std::end(lit_), [](const auto &x) { return x.isEmpty(); })) return out;
+    const std::vector<Ground> land = ground();
+    const int wide = int(std::ceil(4 * view.zoom)) + 4;
+    for (const Link &l : links_) {
+        if (!lit(l)) continue;
+        const std::vector<QPointF> way = route(l, land);
+        for (size_t i = 1; i < way.size(); ++i) out += QRectF(way[i - 1], way[i]).normalized().toAlignedRect().adjusted(-wide, -wide, wide, wide) & rect();
+    }
+    return out;
+}
+
+// Over the heads of the others, and down into the place the other piece has left.
+std::optional<QPointF> Canvas::homeOf(const NodeId &id) const {
+    const Box *b = box(id);
+    const Root *r = b ? doc().root(doc().rootOf(id)) : nullptr;
+    if (!r) return {};
+    return b->rect.topLeft() + QPointF(r->x, r->y);
+}
+
+double Canvas::now() const {
+    return tickNs_ > 0 ? double(tick_) + std::clamp(double(realTime().steadyNs() - tickAt_) / tickNs_, 0.0, 1.0) : double(tick_);
+}
+
+// Traded lists cross in as many hops as there are beats, and each hop comes down on its beat, the last one where the other was.
+// One keeps above the straight way and the other below it, so that they never cover each other.
+void Canvas::paintFlights(QPainter &p) const {
+    const double beat = std::max(1, doc().tpb);
+    const auto lines = [&](const QPointF &from, const QPointF &to, const QRectF &a, const QRectF &b, int side) {
+        const QPointF d = to - from;
+        const bool upright = std::abs(d.y()) > 2 * std::abs(d.x());
+        const double off = ((upright ? a.width() + b.width() : a.height() + b.height()) / 2 + 28) / 2 * side;
+        return [=](double k) { return from + d * k + (upright ? QPointF(off, 0) : QPointF(0, off)) * std::min(1.0, 4 * std::min(k, 1 - k)); };
+    };
+    const int dot = std::clamp(int(std::lround(7 * view.zoom)), 4, 8);
+    for (int pass = 0; pass < 2; ++pass)                   // the ways first, then what goes along them
+        for (const Flight &f : flights_) {
+            const auto own = homeOf(f.piece), others = homeOf(f.other);
+            const Box *b = own && others ? box(f.piece) : nullptr, *o = b ? box(f.other) : nullptr;
+            if (!o) continue;
+            const RootLayout &l = layoutOf(doc().rootOf(f.piece));
+            const QPointF from = f.swapped ? *others : *own, to = f.swapped ? *own : *others;
+            const auto way = lines(from, to, b->rect, o->rect, f.side);
+            const QPointF middle(b->rect.width() / 2, b->rect.height() / 2);
+            const int hops = std::max(1, int(std::ceil((f.due - f.since) / beat - 1e-9)));
+            const double left = std::max(0.0, (f.due - flown_) / beat);        // beats still to go
+            const int done = std::clamp(int(std::floor(hops - left + 1e-9)), 0, hops - 1);
+            const double u = std::clamp(hops - left - done, 0.0, 1.0), t = std::clamp((u - 0.4) / 0.6, 0.0, 1.0), step = t * t * (3 - 2 * t);
+            if (pass == 0) {
+                p.fillRect(px(QRectF(*own, b->rect.size())), QColor(30, 18, 8));
+                p.setBrush(Qt::NoBrush);
+                p.setPen(QPen(Qt::white, 2, Qt::DotLine));
+                p.drawRect(px(QRectF(to, o->rect.size())));                    // where it will land
+                for (int h = 1; h <= hops; ++h) {          // a stone for every beat, bright once it has been stepped on
+                    const QPoint at = px(QRectF(way(double(h) / hops) + middle, QSizeF(0, 0))).topLeft();
+                    p.fillRect(QRect(at.x() - dot - 2, at.y() - dot - 2, 2 * dot + 4, 2 * dot + 4), Qt::black);
+                    p.fillRect(QRect(at.x() - dot, at.y() - dot, 2 * dot, 2 * dot), h <= done ? QColor(Qt::white) : QColor(0x8a, 0x8a, 0x8a));
+                }
+                continue;
+            }
+            const double high = std::max(26.0, 9 / view.zoom);
+            const QPointF here = way((done + step) / hops) - QPointF(0, high * std::sin(M_PI * step));
+            const int i = l.find(f.piece);
+            paintBoxes(p, doc(), l, here - b->rect.topLeft(), 1, {}, false, i, int(std::lround(kHeld * view.zoom)));
+            const QRect at = px(QRectF(here, b->rect.size())).adjusted(-2, -2, 1, 1);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(Qt::white, 3));                  // to be followed by eye when the whole score is in view
+            p.drawRect(at);
+            // How many beats are left, always large enough to read.
+            QFont font = metrics_->font;
+            font.setPixelSize(15);
+            font.setBold(true);
+            const QRect tag(at.center().x() - 11, f.side < 0 ? at.top() - 21 : at.bottom() + 1, 22, 20);
+            p.fillRect(tag, Qt::white);
+            p.setPen(Qt::black);
+            p.setFont(font);
+            p.drawText(tag, Qt::AlignCenter, QString::number(hops - done));
+        }
+    for (const Ring &r : rings_) {
+        const auto at = homeOf(r.piece);
+        if (!at) continue;
+        const double t = std::clamp(double(flownNow_ - r.at) / double(kRingNs), 0.0, 1.0);
+        const int out = int(std::lround(3 + 20 * (1 - (1 - t) * (1 - t))));
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(Qt::white, std::max(1, int(std::lround(5 * (1 - t))))));
+        p.drawRect(px(QRectF(*at, box(r.piece)->rect.size())).adjusted(-out, -out, out, out));
+    }
+}
+
+void Canvas::land(const NodeId &a, const NodeId &b) {
+    flownNow_ = realTime().steadyNs();
+    for (const NodeId &id : {a, b}) {
+        rings_.removeIf([&](const Ring &r) { return r.piece == id; });
+        rings_ << Ring{id, flownNow_};
+    }
 }
 
 // Stone, a step wider than what stands on it. It comes up with the totem.
-void Canvas::paintPlinth(QPainter &p, const QRectF &totem, double stood) const {
-    if (!relief_ || stood <= 0) return;
-    const double out = kApron * stood, tall = kPlinth * stood;
+void Canvas::paintPlinth(QPainter &p, const Root &r, const QRectF &totem) const {
+    const bool rider = !r.on.isNull();
+    double up = rider ? 1 : 0;
+    if (!rider) for (const NodeId &id : poleFrom(doc(), r.id)) up = std::max(up, stood(id));     // it holds up whatever stands on it
+    if (!relief_ || up <= 0) return;
+    if (rider) {                                           // a collar, joining it to the one beneath
+        const QRect at = px(QRectF(totem.left() - 5, totem.bottom(), totem.width() + 10, kCollar));
+        const QColor stone = mono_ ? QColor(76, 76, 76) : QColor(80, 76, 71);
+        p.fillRect(at, stone);
+        if (const int e = std::min(edge(), at.height() / 3); e > 0) carve(p, at, e, e, stone);
+        return;
+    }
+    const double out = kApron * up, tall = kPlinth * up;
     const QColor stone = mono_ ? QColor(92, 92, 92) : QColor(96, 92, 86);
     const QRect base = px(QRectF(totem.left() - out, totem.bottom() + kPlinth - tall, totem.width() + 2 * out, tall));
     if (base.height() < 1) return;
@@ -574,7 +772,7 @@ void Canvas::paintBoxes(QPainter &p, const Document &d, const RootLayout &l, QPo
             p.drawPolygon(b.collapsed ? side : down, 3);
             p.setBrush(Qt::NoBrush);
         }
-        if ((n.value == u"rotate" || n.value == u"swap") && n.tag == Tag::Form && !doc().allowEdits) {   // inactive
+        if (const OpInfo *o = n.tag == Tag::Form && !doc().allowEdits ? findOperator(n.value) : nullptr; o && qstrcmp(o->category, "Edits") == 0) {   // inactive
             p.setPen(QPen(c, 2));
             p.drawLine(QPointF(b.textX - 3, b.header.bottom() - 4), QPointF(b.header.right() - 4, b.header.top() + 4));
         }
@@ -644,7 +842,7 @@ void Canvas::paintRoot(QPainter &p, const Root &r, const RootLayout &l, bool loo
     const int piece = sliding(r.id) && slid_ < kFall ? l.find(slide_.piece) : -1;
     const double up = stood(r.id);
     if (piece != 0) {
-        paintPlinth(p, l.bounds().translated(o), up);
+        paintPlinth(p, r, l.bounds().translated(o));
         paintBoxes(p, doc(), l, o, 1, lifted ? carried_ : NodeId(), dim, 0, slab(up), loose);
     }
     if (piece >= 0) {                                      // still falling, towards the socket it will fill
@@ -753,7 +951,7 @@ void Canvas::paintFeedback(QPainter &p) const {
         }
     }
     if (mode_ != Mode::Idle && !hover_.isNull() && mode_ == Mode::PickTarget)
-        if (const QRect r = whole(hover_); !r.isEmpty()) { p.setPen(QPen(Qt::white, 2, Qt::DashLine)); p.drawRect(r); }
+        if (const QRect r = whole(pickable(hover_)); !r.isEmpty()) { p.setPen(QPen(Qt::white, 2, Qt::DashLine)); p.drawRect(r); }
     if (mode_ != Mode::Drag && mode_ != Mode::Pickup) return;
     if (!keyboardPickup_) paintBoxes(p, carriedDoc_, carriedLayout_, toWorld(cursor_) - grab_ - QPointF(kHeld, kHeld) * rise_, 0.85, {}, false, 0, slab() + int(std::lround(kHeld * rise_ * view.zoom)));   // under the marks, so they stay readable
     for (const Welcome &w : welcome_) {
@@ -945,6 +1143,7 @@ QString Canvas::hintText() const {
 
 QString Canvas::dropText() const {
     if (!drop_.valid) return drop_.why;
+    if (!drop_.under.isNull()) return QStringLiteral("stand on ") + totemName(doc(), drop_.under);
     const Place &pl = drop_.place;
     if (pl.kind == Place::Canvas) return doc().parent(carried_).isNull() && !copy_ ? QString() : copy_ ? QStringLiteral("put a copy here") : QStringLiteral("take out, and leave here");
     if (pl.kind == Place::Replace) return doc().at(pl.target).tag == Tag::Hole ? QStringLiteral("fill this %1").arg(doc().at(pl.target).value) : QStringLiteral("replace ") + nodeLabel(doc(), pl.target);
@@ -1004,6 +1203,7 @@ void Canvas::paintEvent(QPaintEvent *e) {
             if (const auto moved = handled(id)) paintRoot(p, *r, *moved, true);
             else paintRoot(p, *r, layoutOf(id), false);
         }
+    paintFlights(p);
     aim();
     paintFeedback(p);
     paintQuicks(p);
@@ -1074,6 +1274,7 @@ QRegion Canvas::struckParts() const {
         out += px((l.mark(*metrics_) | l.boxes[0].header).translated(r->x, r->y)).adjusted(-2, -2, 2, 2);
     }
     for (auto it = strikes_.cbegin(); it != strikes_.cend(); ++it) add(it.key());
+    out += litParts();
     return out & QRegion(rect());
 }
 
@@ -1092,7 +1293,7 @@ void Canvas::aim() {
         if (it == parts_.end()) parts_ << Part{r->id, drop_.place.parent, y, 0};
         else if (it != parts_.end() - 1) std::rotate(it, it + 1, parts_.end());
     }
-    const bool still = (!carrying || rise_ >= 1) && !slide_.at && !rising() && (parts_.isEmpty() || (aimed_ && parts_.size() == 1 && parts_[0].open >= kPart));
+    const bool still = (!carrying || rise_ >= 1) && !slide_.at && flights_.isEmpty() && rings_.isEmpty() && !rising() && (parts_.isEmpty() || (aimed_ && parts_.size() == 1 && parts_[0].open >= kPart));
     if (!still && !hand_.isActive()) hand_.start(std::clamp(int(paintNs_ / 1000000), 8, 40));
 }
 
@@ -1107,6 +1308,9 @@ void Canvas::handle() {
     }
     for (const Root &r : doc().roots)
         if (auto it = stood_.find(r.id); it != stood_.end()) *it = r.armed ? std::min(1.0, *it + 0.14) : std::max(0.0, *it - 0.14);
+    flownNow_ = realTime().steadyNs();
+    flown_ = now();
+    rings_.removeIf([now = flownNow_](const Ring &r) { return now - r.at >= kRingNs; });
     if (slide_.at) {
         slid_ = double(realTime().steadyNs() - slide_.at) / double(kSlideNs);
         if (slid_ >= 1) { slid_ = 1; slide_ = {}; }
@@ -1182,7 +1386,10 @@ void Canvas::settle() {
         it->lift = it->push * left * left;                 // quick at first, then easing into place
         ++it;
     }
-    if (!flash_.isEmpty() || !strikes_.isEmpty()) fade_.start(strikes_.isEmpty() ? 20 : std::clamp(int(paintNs_ / 500000), 16, 50));   // at most half the time goes on this
+    litNow_ = now;
+    bool running = false;
+    for (auto &l : lit_) { l.removeIf([now](auto it) { return now - it.value() > kRunNs; }); running |= !l.isEmpty(); }
+    if (!flash_.isEmpty() || !strikes_.isEmpty() || running) fade_.start(strikes_.isEmpty() && !running ? 20 : std::clamp(int(paintNs_ / 500000), 16, 50));   // at most half the time goes on this
     update(gathered(was, rect()));
 }
 
@@ -1192,6 +1399,9 @@ void Canvas::onCue(const Report &r) {
     if (tick_ != qint64(r.tick) && !calm_) update(gathered(movingParts(tick_) + movingParts(qint64(r.tick)), rect()));
     const bool first = tick_ < 0;
     tick_ = qint64(r.tick);
+    tickAt_ = until - kFlashNs;
+    tickNs_ = 60e9 / (double(std::max(1, r.bpm)) * std::max(1, doc().tpb));
+    flown_ = double(tick_);
     if (first) Q_EMIT statusChanged();                     // the opening hint has done its work
     for (size_t i = 0; i < r.events.size(); ++i) {
         if (!r.admitted[i]) continue;
@@ -1212,6 +1422,42 @@ void Canvas::onCue(const Report &r) {
         }
         dirty |= calm_;                                    // the count above the root
     }
+    const qint64 now = until - kFlashNs;
+    if (relief_ && !calm_ && !links_.isEmpty()) { update(gathered(litParts(), rect())); litNow_ = now; }      // what was lit moves on too
+    if (relief_ && !calm_ && !links_.isEmpty()) {
+        const auto light = [&](Link::Kind k, const NodeId &from) { if (std::any_of(links_.cbegin(), links_.cend(), [&](const Link &l) { return l.kind == k && l.from == from; })) lit_[k][from] = now; };
+        for (const PlayEvent &e : r.events) light(Link::Heard, e.rootId);
+        for (const NodeId &id : r.stirred) light(Link::Shared, id);
+        for (const Delta &d : r.deltas) light(Link::Edits, doc().rootOf(d.source));
+    }
+    if (relief_ && !calm_) {
+        const auto off = [&](const NodeId &a, const NodeId &b) { flights_.removeIf([&](const Flight &f) { return f.piece == a || f.piece == b || f.other == a || f.other == b; }); };
+        dirty |= !flights_.isEmpty();
+        // Called ahead: it goes over now, and lands when the sound changes.
+        for (const Coming &c : r.coming) {
+            if (std::any_of(flights_.cbegin(), flights_.cend(), [&](const Flight &f) { return !f.swapped && f.piece == c.a && f.other == c.b && f.due == double(c.due); })) continue;
+            if (!homeOf(c.a) || !homeOf(c.b)) continue;
+            off(c.a, c.b);
+            flights_ << Flight{c.a, c.b, false, double(c.since), double(c.due), -1} << Flight{c.b, c.a, false, double(c.since), double(c.due), 1};
+            if (c.since == r.tick && !links_.isEmpty()) lit_[Link::Edits][doc().rootOf(c.source)] = now;
+            dirty = true;
+        }
+        flights_.removeIf([&](const Flight &f) {           // landed, or called off
+            return !f.swapped && std::none_of(r.coming.cbegin(), r.coming.cend(), [&](const Coming &c) { return f.due == double(c.due) && (f.piece == c.a || f.piece == c.b); });
+        });
+        QList<NodeId> home;
+        flights_.removeIf([&](const Flight &f) { if (!f.swapped || f.due > double(r.tick)) return false; home << f.piece; return true; });
+        for (qsizetype i = 0; i + 1 < home.size(); i += 2) land(home[i], home[i + 1]);
+        for (const Delta &d : r.deltas) {
+            if (d.kind != EditRequest::Trade || !homeOf(d.a) || !homeOf(d.b)) continue;
+            dirty = true;
+            if (d.ahead) { land(d.a, d.b); continue; }
+            if (d.otherRoot.isNull()) continue;
+            off(d.a, d.b);
+            const double due = double(r.tick) + kFlightBeats * std::max(1, doc().tpb);
+            flights_ << Flight{d.a, d.b, true, double(r.tick), due, -1} << Flight{d.b, d.a, true, double(r.tick), due, 1};
+        }
+    }
     for (const Diagnostic &d : r.diagnostics) {
         if (!live_.contains(d.node) || !(live_[d.node] == d)) dirty = true;
         live_[d.node] = d;
@@ -1222,7 +1468,8 @@ void Canvas::onCue(const Report &r) {
     if (r.watched != watched_ && !r.watched.isEmpty()) { watched_ = r.watched; Q_EMIT statusChanged(); }
     else if (dirty && live_.contains(selected_)) Q_EMIT statusChanged();
     if (dirty || !r.acks.empty()) update();
-    if (!flash_.isEmpty()) { update(gathered(struckParts(), rect())); fade_.start(strikes_.isEmpty() ? int(kFlashNs / 1000000) : 16); }
+    const bool running = std::any_of(std::begin(lit_), std::end(lit_), [](const auto &x) { return !x.isEmpty(); });
+    if (!flash_.isEmpty() || running) { update(gathered(struckParts(), rect())); fade_.start(strikes_.isEmpty() && !running ? int(kFlashNs / 1000000) : 16); }
 }
 
 QString Canvas::problemAt(const NodeId &id) const { return problems_.contains(id) ? problems_[id].message : live_.value(id).message; }
@@ -1244,6 +1491,7 @@ QString Canvas::statusError() const {
 }
 
 QString Canvas::statusText() const {
+    if (mode_ == Mode::PickTarget && !stacking_.isNull()) return QStringLiteral("Choose the totem to stand on: click it, or use the arrows and Enter. Escape cancels.");
     if (mode_ == Mode::PickTarget) return QStringLiteral("Choose the target: click it, or use the arrows and Enter. Escape cancels.");
     if (mode_ == Mode::Drag || mode_ == Mode::Pickup) {
         const QString what = nodeLabel(carriedDoc_, carriedTree_.root);
@@ -1313,7 +1561,8 @@ void Canvas::cancel() {
         perf_->session.setPickup({});
     }
     if (mode_ != Mode::Idle) endCarry();
-    pickHole_ = hover_ = pressed_ = {};
+    restack();
+    pickHole_ = stacking_ = hover_ = pressed_ = {};
     closeEditor();
 }
 
@@ -1338,7 +1587,17 @@ Canvas::Drop Canvas::dropAt(QPointF w) const {
     const Node &item = carriedTree_.nodes.contains(carriedTree_.root) ? *carriedTree_.nodes.constFind(carriedTree_.root) : doc().at({});
     const Place onCanvas = Place::canvas(w - grab_);
     // A run cannot nest, so over anything else it is simply being repositioned.
-    if (id.isNull() || (item.tag == Tag::Form && item.value == u"run")) { Drop d; d.place = onCanvas; d.valid = true; return d; }
+    if (id.isNull() || (item.tag == Tag::Form && item.value == u"run")) {
+        Drop d;
+        d.place = onCanvas;
+        d.valid = true;
+        if (item.tag == Tag::Form && item.value == u"run") d.under = headAt(w);
+        if (const Root *o = doc().root(d.under)) {
+            const QRectF b = layoutOf(o->id).bounds().translated(o->x, o->y);
+            d.line = QRectF(b.left() - 12, b.top() - kCollar / 2, b.width() + 24, 0);
+        }
+        return d;
+    }
     if (!carried_.isNull() && doc().isAncestorOrSelf(carried_, id)) {
         Drop d;                                            // over itself: a loose piece slides, anything else stays put
         d.place = onCanvas;
@@ -1429,7 +1688,13 @@ bool Canvas::place(const Drop &d) {
         if (view.collapsed.remove(id)) layouts_.remove(d.root);
     parts_.clear();                                        // the slide starts from the parted blocks
     endCarry();
-    const bool ok = copy ? run(QStringLiteral("duplicate"), [=](Document &x) { return insertTree(x, r, t, pl); })
+    const NodeId under = d.under;
+    const bool ok = !under.isNull() ? run(QStringLiteral("stand on another"), [=](Document &x) {
+                        if (copy) if (const EditError e = insertTree(x, r, t, pl); !e.isEmpty()) return e;
+                        if (const Root *o = x.root(landed); o && o->on == under) return EditError();
+                        return stackRoot(x, landed, under);
+                    })
+                  : copy ? run(QStringLiteral("duplicate"), [=](Document &x) { return insertTree(x, r, t, pl); })
                          : run(QStringLiteral("move"), [=](Document &x) { return moveNode(x, r, src, pl); });
     if (ok) {
         selected_ = {};
@@ -1802,7 +2067,12 @@ void Canvas::create(const Place &pl, const QPoint &at, const NodeId &near) {
             Place at2 = pl;
             if (pl.kind == Place::Replace && doc().at(pl.target).tag != Tag::Hole) { const NodeId root = doc().rootOf(pl.target); at2.displaced = freeSpot(root, doc().root(root)->y); }
             if (pl.kind == Place::Insert && view.collapsed.remove(pl.parent)) layouts_.remove(doc().rootOf(pl.parent));
-            if (!run(QStringLiteral("add ") + c.label, [t = *c.tree, r, at2](Document &d) { return insertTree(d, r, t, at2); })) return;
+            Subtree made = *c.tree;
+            if (const Node &top = made.nodes[made.root]; top.value == u"share") {      // everyone will see this name, so it has to be a new one
+                const NodeId decl = made.nodes[made.nodes[top.children.value(0)].children.value(0)].children.value(0);
+                made.nodes[decl].value = uniqueName(doc(), doc().rootOf(pl.kind == Place::Replace ? pl.target : pl.parent), QStringLiteral("x"));
+            }
+            if (!run(QStringLiteral("add ") + c.label, [t = made, r, at2](Document &d) { return insertTree(d, r, t, at2); })) return;
             NodeId hole;                                    // carry on with the first empty slot
             doc().walk(c.tree->root, [&](const NodeId &id, const Node &n) { if (hole.isNull() && n.tag == Tag::Hole) hole = id; });
             select(hole.isNull() ? c.tree->root : hole);
@@ -1854,14 +2124,26 @@ void Canvas::beginTargetPick(const NodeId &hole) {
     Q_EMIT statusChanged();
 }
 
-void Canvas::finishTargetPick(const NodeId &id) {
+void Canvas::finishTargetPick(const NodeId &at) {
+    const NodeId id = pickable(at);
+    if (!stacking_.isNull()) {
+        if (id.isNull()) { say(QStringLiteral("Choose a totem to stand on")); return; }
+        const NodeId up = stacking_;
+        Document probe = doc();
+        if (const EditError e = stackRoot(probe, up, id); !e.isEmpty()) { say(e); return; }
+        endCarry();
+        stacking_ = hover_ = {};
+        run(QStringLiteral("stand on another"), [up, id](Document &d) { return stackRoot(d, up, id); });
+        return;
+    }
     const NodeId hole = pickHole_;
     const Role role = roleAt(doc().at(doc().parent(hole)), doc().indexInParent(hole));
     const Node &n = doc().at(id);
     QString why;
-    if (id.isNull() || doc().rootOf(id) != doc().rootOf(hole)) why = QStringLiteral("Choose something in the same Run");
-    else if (role == Role::ListTarget && !(n.tag == Tag::Form && n.value == u"list" && !n.children.isEmpty())) why = QStringLiteral("rotate needs a list with items in it");
-    else if (role == Role::NumberTarget && n.tag != Tag::Number) why = QStringLiteral("swap needs a number");
+    if (id.isNull() || doc().at(doc().rootOf(id)).value != u"run") why = QStringLiteral("Choose something in a totem");
+    else if (role == Role::RunTarget && id == doc().rootOf(hole) && doc().at(doc().parent(hole)).value == u"wake") why = QStringLiteral("A totem cannot wake itself");
+    else if (role == Role::ListTarget && !(n.tag == Tag::Form && n.value == u"list" && !n.children.isEmpty())) why = QStringLiteral("Choose a list with items in it");
+    else if (role == Role::NumberTarget && n.tag != Tag::Number) why = QStringLiteral("Choose a number");
     if (!why.isEmpty()) { say(why); return; }
     endCarry();
     pickHole_ = hover_ = {};
@@ -1885,6 +2167,7 @@ void Canvas::toggleCollapse(const NodeId &id) {
     if (doc().at(id).tag != Tag::Form || doc().at(id).children.isEmpty()) return;
     if (!view.collapsed.remove(id)) view.collapsed.insert(id);
     layouts_.remove(doc().rootOf(id));
+    restack();
     if (const NodeId s = selected_; !s.isNull() && !box(s)) select(id);
     update();
     Q_EMIT viewChanged();
@@ -1923,12 +2206,19 @@ void Canvas::remove(const NodeId &id) {
 
 // Moves totems, so it is an edit like any other: one step to undo. Nothing is moved unless this is asked for.
 void Canvas::levelGround() {
-    struct Spot { NodeId id; QRectF at; bool armed; };
+    struct Spot { NodeId id; QRectF at; bool armed; QPointF off = {}; };
     QList<Spot> all;
     double level = -1e9;
     for (const Root &r : doc().roots) {
-        all << Spot{r.id, layoutOf(r.id).bounds().translated(r.x, r.y), r.armed};
-        if (r.armed) level = std::max(level, all.last().at.bottom());
+        if (!r.on.isNull()) continue;                      // it goes where its pole goes
+        all << Spot{r.id, {}, false};
+        for (const NodeId &id : poleFrom(doc(), r.id)) {
+            const Root *o = doc().root(id);
+            all.last().at |= layoutOf(id).bounds().translated(o->x, o->y);
+            all.last().armed |= o->armed;
+        }
+        all.last().off = QPointF(r.x, r.y) - all.last().at.topLeft();
+        if (all.last().armed) level = std::max(level, all.last().at.bottom());
     }
     if (level < -1e8) { say(QStringLiteral("Arm a run first: only armed totems stand")); return; }
     std::stable_sort(all.begin(), all.end(), [](const Spot &a, const Spot &b) { return a.at.x() < b.at.x(); });
@@ -1939,7 +2229,53 @@ void Canvas::levelGround() {
         if (s.armed) s.at.moveBottom(level); else s.at.moveTop(level + 90);
         next[s.armed] = s.at.right() + 60;
     }
-    if (run(QStringLiteral("stand on level ground"), [all](Document &d) { for (const Spot &s : all) if (const EditError e = setRootPosition(d, s.id, s.at.topLeft()); !e.isEmpty()) return e; return EditError(); })) frame(true);
+    if (run(QStringLiteral("stand on level ground"), [all](Document &d) { for (const Spot &s : all) if (const EditError e = setRootPosition(d, s.id, s.at.topLeft() + s.off); !e.isEmpty()) return e; return EditError(); })) frame(true);
+}
+
+void Canvas::restack() {
+    if (mode_ == Mode::Drag || mode_ == Mode::Pickup) return;      // nothing moves under the hand
+    QHash<NodeId, QPointF> to;
+    for (const Root &r : doc().roots) {
+        if (!r.on.isNull()) continue;
+        QRectF under = layoutOf(r.id).bounds().translated(r.x, r.y);
+        for (const NodeId &id : poleFrom(doc(), r.id).mid(1)) {
+            const QRectF b = layoutOf(id).bounds();
+            const QPointF at(std::round(under.center().x() - b.width() / 2), std::round(under.top() - kCollar - b.height()));
+            if (const Root *o = doc().root(id); o->x != at.x() || o->y != at.y()) to.insert(id, at);
+            under = b.translated(at);
+        }
+    }
+    if (!to.isEmpty()) perf_->session.place(to);
+}
+
+// A run let go over the head of another, by its own foot or by the pointer, stands on it.
+NodeId Canvas::headAt(QPointF w) const {
+    const QRectF mine = carriedLayout_.bounds().translated(w - grab_);
+    const QPointF foot(mine.center().x(), mine.bottom());
+    const QList<NodeId> along = carried_.isNull() ? QList<NodeId>() : poleFrom(doc(), carried_);
+    NodeId best;
+    double near = 1e9;
+    for (const Root &r : doc().roots) {
+        const NodeId rider = riderOf(doc(), r.id);
+        if (doc().at(r.id).tag != Tag::Form || doc().at(r.id).value != u"run" || along.contains(r.id) || (!rider.isNull() && rider != carried_)) continue;
+        const QRectF b = layoutOf(r.id).bounds().translated(r.x, r.y);
+        const auto over = [&](QPointF at, double up, double down) { return at.x() > b.left() - 24 && at.x() < b.right() + 24 && at.y() > b.top() - up && at.y() < b.top() + down; };
+        if (!over(foot, 36, 24) && !over(w, 36, metrics_->row)) continue;
+        if (const double d = std::hypot(foot.x() - b.center().x(), foot.y() - b.top()); d < near) { near = d; best = r.id; }
+    }
+    return best;
+}
+
+void Canvas::beginStacking(const NodeId &root) {
+    beginTargetPick({});
+    stacking_ = root;
+    hover_ = root;
+    Q_EMIT statusChanged();
+}
+
+NodeId Canvas::pickable(const NodeId &id) const {
+    const bool whole = !stacking_.isNull() || roleAt(doc().at(doc().parent(pickHole_)), doc().indexInParent(pickHole_)) == Role::RunTarget;
+    return whole && doc().has(id) ? doc().rootOf(id) : id;
 }
 
 void Canvas::toggleArm(const NodeId &root) {
@@ -2003,6 +2339,15 @@ QList<CanvasAction> Canvas::actions() {
         if (isRoot) {
             const bool on = doc().root(s)->armed;
             add("arm", on ? QStringLiteral("Park") : QStringLiteral("Arm"), "A", form && n.value == u"run", [=, this] { toggleArm(s); });
+            const bool whole = form && n.value == u"run";
+            const auto others = std::count_if(doc().roots.begin(), doc().roots.end(), [this](const Root &o) { return doc().at(o.id).value == u"run"; });
+            add("stack", QStringLiteral("Stand on Another Totem…"), "", whole && others > 1, [=, this] { beginStacking(s); });
+            add("unstack", QStringLiteral("Step Down"), "", !doc().root(s)->on.isNull(), [=, this] {
+                NodeId base = s;
+                while (doc().root(base) && !doc().root(base)->on.isNull()) base = doc().root(base)->on;
+                const double foot = doc().root(base)->y + layoutOf(base).bounds().height();
+                run(QStringLiteral("step down"), [s, at = freeSpot(base, foot - layoutOf(s).bounds().height())](Document &d) { return setRootPosition(d, s, at); });
+            });
             add("earlier", QStringLiteral("Move Earlier"), "", doc().rootIndex(s) > 0, [=, this] { run(QStringLiteral("move earlier"), [s](Document &d) { return shiftRoot(d, s, -1); }); });
             add("later", QStringLiteral("Move Later"), "", doc().rootIndex(s) + 1 < doc().roots.size(), [=, this] { run(QStringLiteral("move later"), [s](Document &d) { return shiftRoot(d, s, 1); }); });
         }

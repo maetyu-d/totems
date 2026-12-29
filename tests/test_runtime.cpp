@@ -314,7 +314,7 @@ private Q_SLOTS:
         const NodeId one = nodeAtPath(d, run, {0, 0, 1}), amp = nodeAtPath(d, run, {0, 1, 1, 0});
         addTarget(d, run, "(swap ? ?)", {one, amp});         // 0.2 is not a whole number
         addTarget(d, run, "(rotate ? 1)", {QUuid::createUuid()});
-        addTarget(d, run, "(swap ? ?)", {amp, nodeAtPath(d, d.roots[1].id, {0, 1, 0})});  // another root
+        addTarget(d, run, "(swap ? ?)", {amp, d.roots[1].id});   // not a number
         Rig r(d);
         QVERIFY(r.problems.isEmpty());
         r.session.setFrozen(false);

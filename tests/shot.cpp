@@ -37,6 +37,7 @@ int main(int argc, char **argv) {
     if (state == "add") { c->select(at({1})); c->trigger("new"); }
     if (state == "play" || state == "demo") {
         w.perf.setSimulate(true);
+        if (qEnvironmentVariableIsSet("TOTEMS_LIVE")) w.perf.session.setFrozen(false);
         w.perf.play();
         if (!QTest::qWaitFor([&] { return c->tick() >= std::max(8, qEnvironmentVariableIntValue("TOTEMS_SHOT_TICK")); }, 60000)) return 1;
     }

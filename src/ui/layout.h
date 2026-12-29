@@ -59,6 +59,7 @@ struct RootLayout {
 void annotate(const Document &, const Registry &, RootLayout &);
 RootLayout layoutRoot(const Document &, const NodeId &root, const QSet<NodeId> &collapsed, const Metrics &);
 QString nodeLabel(const Document &, const NodeId &);     // short description for people
+QString totemName(const Document &, const NodeId &root);   // by what it plays, or what it shares
 QString targetLabel(const Document &, const NodeId &target);
 
 }

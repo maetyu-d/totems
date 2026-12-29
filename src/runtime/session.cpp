@@ -28,6 +28,21 @@ bool isRun(const Document &d, const NodeId &id) { const Node &n = d.at(id); retu
 
 QList<NodeId> order(const Document &d) { QList<NodeId> o; for (const Root &r : d.roots) o << r.id; return o; }
 
+QList<NodeId> supports(const Document &d) { QList<NodeId> o; for (const Root &r : d.roots) o << r.on; return o; }
+
+// Bases before what stands on them, otherwise as listed.
+std::vector<NodeId> playOrder(const Document &d) {
+    std::vector<NodeId> out;
+    for (const Root &r : d.roots)
+        if (r.on.isNull() && isRun(d, r.id)) for (const NodeId &id : poleFrom(d, r.id)) out.push_back(id);
+    return out;
+}
+
+void takePlaces(Document &d, const Document &target) {
+    for (Root &r : d.roots) if (const Root *o = target.root(r.id)) { r.x = o->x; r.y = o->y; r.on = o->on; }
+    tidyPoles(d);
+}
+
 qsizetype weight(const Document &d) { return d.nodes.size() * 160 + 1024; }
 
 }
@@ -53,6 +68,27 @@ QSet<NodeId> Session::changedRoots(const Document &a, const Document &b) {
     return out;
 }
 
+QSet<NodeId> Session::reread(const Document &a, const Document &b) {
+    const QList<SharedName> before = sharedNames(a), after = sharedNames(b);
+    const auto same = [](const SharedName &x, const SharedName &y) { return x.root == y.root && x.decl == y.decl && x.name == y.name; };
+    if (std::equal(before.begin(), before.end(), after.begin(), after.end(), same) && supports(a) == supports(b) && order(a) == order(b)) return {};
+    if (before.isEmpty() && after.isEmpty()) return {};
+    QSet<NodeId> out;
+    for (const Root &r : b.roots) {
+        if (!isRun(b, r.id) || !a.root(r.id)) continue;
+        BindingMap x, y;
+        resolveBindings(a, r.id, &x);
+        resolveBindings(b, r.id, &y);
+        // One name shared twice is an error in the later totem, so it is read again when either of them changes.
+        const bool twice = std::any_of(after.begin(), after.end(), [&](const SharedName &s) {
+            const auto again = [&](const QList<SharedName> &l) { return std::any_of(l.begin(), l.end(), [&](const SharedName &o) { return o.name == s.name && o.decl != s.decl; }); };
+            return s.root == r.id && (again(before) || again(after));
+        });
+        if (x != y || twice) out.insert(r.id);
+    }
+    return out;
+}
+
 void Session::remember() {
     const BindingMap now = resolveBindings(draft_);
     for (auto it = now.cbegin(); it != now.cend(); ++it) bindings_.insert(it.key(), it.value());
@@ -75,6 +111,7 @@ EditError Session::apply(const Command &c) {
     rebind_.clear();
     Document next = draft_;
     if (const EditError e = c.run(next); !e.isEmpty()) return e;
+    tidyPoles(next);
     if (!c.allowRebind) {
         rebind_ = reboundReferences(bindings_, next);
         if (!rebind_.isEmpty()) {
@@ -91,7 +128,7 @@ EditError Session::apply(const Command &c) {
 
 void Session::commit(const Document &next, const Item &item) {
     const Document before = draft_;
-    const QSet<NodeId> touched = changedRoots(before, next);
+    const QSet<NodeId> touched = changedRoots(before, next) + reread(before, next);
     draft_ = next;
     draft_.bpm = before.bpm;
     draft_.tpb = before.tpb;
@@ -99,7 +136,7 @@ void Session::commit(const Document &next, const Item &item) {
     draft_.seed = before.seed;
     ++draftRevision_;
     ++seq_;
-    if (order(before) != order(draft_)) orderDirty_ = true;
+    if (order(before) != order(draft_) || supports(before) != supports(draft_)) orderDirty_ = true;
     // Silencing never waits for validation.
     for (const Root &r : before.roots) {
         const Root *now = draft_.root(r.id);
@@ -118,7 +155,7 @@ void Session::commit(const Document &next, const Item &item) {
     }
     // Positions are not part of the sound; keep the playing mirror's in step.
     for (Root &r : playing_.roots)
-        if (const Root *d = draft_.root(r.id); d && !dirty(r.id)) { r.x = d->x; r.y = d->y; }
+        if (const Root *d = draft_.root(r.id); d && !dirty(r.id)) { r.x = d->x; r.y = d->y; r.on = d->on; }
     remember();
     updateLocks();
     requestValidation();
@@ -154,7 +191,7 @@ bool Session::dirty(const NodeId &root) const {
 
 bool Session::held(const NodeId &root) const {
     const Root *p = playing_.root(root);
-    if (!p || !p->armed) return false;
+    if (!p || !(p->armed || feeding_.contains(root))) return false;
     for (const Group &g : groups_)
         if (g.roots.contains(root)) {
             for (const NodeId &id : g.roots) if (unchecked_.contains(id)) return false;
@@ -172,7 +209,7 @@ bool Session::ready(const Group &g) const {
     for (const NodeId &id : g.roots) {
         const Root *r = draft_.root(id);
         if (unchecked_.contains(id)) return false;
-        if (r && r->armed && !checks_.value(id).ok) return false;
+        if (r && (r->armed || feeding_.contains(id)) && !checks_.value(id).ok) return false;
     }
     return true;
 }
@@ -240,9 +277,11 @@ void Session::submit() {
                 c.program = checks_.value(id).program;
                 c.armed = r->armed;
             }
+            if (c.program && !c.program->shares.isEmpty()) feeding_.insert(id); else feeding_.remove(id);
             p.changes.push_back(std::move(c));
         }
-    for (const Root &r : std::as_const(draft_.roots)) if (isRun(draft_, r.id)) p.order.push_back(r.id);
+    p.order = playOrder(draft_);
+    for (const Root &r : std::as_const(draft_.roots)) if (!r.on.isNull()) p.on.insert(r.id, r.on);
     inFlight_ = InFlight{p.id, draft_, go};
     updateLocks();
     if (send) send(std::move(p));
@@ -259,8 +298,26 @@ void Session::updateLocks() {
 
 void Session::setPickup(const QSet<NodeId> &roots) { pickup_ = roots; updateLocks(); }
 
+void Session::place(const QHash<NodeId, QPointF> &where) {
+    for (Document *d : {&draft_, &playing_})
+        for (Root &r : d->roots) if (const auto it = where.constFind(r.id); it != where.cend()) { r.x = it->x(); r.y = it->y(); }
+}
+
+void Session::tie(const NodeId &a, const NodeId &b) {
+    const auto join = [&](QSet<NodeId> &g) { if (g.contains(a) || g.contains(b)) { g.insert(a); g.insert(b); } };
+    if (inFlight_) for (Group &g : inFlight_->groups) join(g.roots);
+    const QList<Group> all = groups_;
+    groups_.clear();
+    for (Group g : all) { join(g.roots); addGroup(std::move(g)); }
+}
+
 void Session::applyDelta(Document &d, const Delta &x) {
-    if (!x.swap) {
+    if (x.kind == EditRequest::Wake || x.kind == EditRequest::Park) {
+        if (const int i = d.rootIndex(x.a); i >= 0) d.roots[i].armed = x.kind == EditRequest::Wake;
+        return;
+    }
+    if (x.kind == EditRequest::Rotate) {
+        if (!d.has(x.a)) return;
         QList<NodeId> &c = d.nodes[x.a].children;
         if (!c.isEmpty()) std::rotate(c.begin(), c.begin() + x.k % c.size(), c.end());
         return;
@@ -292,18 +349,25 @@ void Session::handle(const Report &r) {
             for (Root &x : playing_.roots) if (muted.contains(x.id)) x.armed = false;
             for (const NodeId &id : std::as_const(all)) if (!playing_.root(id)) revisions_.remove(id);
         } else {
-            for (Group &g : f.groups) { rebase(g); addGroup(g); }
+            QSet<NodeId> back;
+            for (const Group &g : std::as_const(f.groups)) { back += g.roots; addGroup(g); }     // with anything done to them since
+            for (Group &g : groups_) if (g.roots.intersects(back)) rebase(g);
             ++draftRevision_;
         }
     }
     for (const Delta &d : r.deltas) {
         revisions_[d.root] = d.revision;
+        if (!d.otherRoot.isNull()) revisions_[d.otherRoot] = d.otherRevision;
         applyDelta(playing_, d);
         any = true;
-        if (dirty(d.root)) continue;            // the draft's own patch will be stale and rebase onto this
+        if (dirty(d.root) || (!d.otherRoot.isNull() && dirty(d.otherRoot))) {   // the draft's own patch will be stale and rebase onto this
+            if (!d.otherRoot.isNull()) tie(d.root, d.otherRoot);
+            continue;
+        }
         if (history_.isEmpty() || !history_.last().evolution) pushHistory({++serial_, QStringLiteral("automatic edits"), {}, draft_, true});
         applyDelta(draft_, d);
         checks_.remove(d.root);
+        checks_.remove(d.otherRoot);
     }
     if (!any) return;
     updateLocks();
@@ -323,6 +387,7 @@ void Session::rebase(Group &g) {
             unchecked_ += g.roots;
             return;                             // draft stays as the performer left it
         }
+    tidyPoles(next);
     draft_ = next;
     unchecked_ += g.roots;
 }
@@ -335,7 +400,7 @@ void Session::undo() {
     future_ << Entry{e.id, e.label, {}, draft_, e.evolution};
     const Command c{e.label, [target, roots = changedRoots(draft_, target)](Document &d) {
         adoptRoots(d, target, roots);
-        for (Root &r : d.roots) if (const Root *o = target.root(r.id)) { r.x = o->x; r.y = o->y; }
+        takePlaces(d, target);
         return EditError();
     }};
     Document next = draft_;
@@ -351,7 +416,7 @@ void Session::redo() {
     history_ << Entry{e.id, e.label, {}, draft_, e.evolution};
     const Command c{e.label, [target, roots = changedRoots(draft_, target)](Document &d) {
         adoptRoots(d, target, roots);
-        for (Root &r : d.roots) if (const Root *o = target.root(r.id)) { r.x = o->x; r.y = o->y; }
+        takePlaces(d, target);
         return EditError();
     }};
     Document next = draft_;
@@ -428,7 +493,7 @@ QStringList Session::load(const Project &p) {
     draft_ = p.doc;
     recovery_ = p.recovery;
     history_.clear(); future_.clear(); groups_.clear(); inFlight_.reset(); checks_.clear();
-    unchecked_.clear(); revisions_.clear(); bindings_.clear(); pickup_.clear(); sentLocks_.clear();
+    unchecked_.clear(); revisions_.clear(); bindings_.clear(); pickup_.clear(); sentLocks_.clear(); feeding_.clear();
     validating_ = validateAgain_ = orderDirty_ = false;
     frozen_ = true;
     ++draftRevision_;

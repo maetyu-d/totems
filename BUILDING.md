@@ -90,6 +90,15 @@ An edit goes to the session's draft, is validated on a worker, and is sent to th
 - Numbers with a range are drawn as bars in a recess, longer and thicker by value. Block sizes are unchanged. **Flat Blocks** restores the plain fill and turns the handling off; **Reduced Motion** turns off the handling only.
 - Three 8-second soaks each way: median paint 11.1 to 16.1 ms with all of this, 10.3 to 11.8 ms flat. The 33 ms p99 frame interval was missed by all but one flat run.
 - The canvas is a landscape: §2 asks for near-black #090909 without decoration, and the owner asked for this. The sky keeps that colour, every other tone is solid and darker than the blocks, and **Flat Blocks** gives the plain canvas. The ground is worked out from where armed totems stand and is not saved. Median paint in three 8-second soaks was 13.9 to 18.0 ms, and 7.0 to 16.2 ms flat. Arming moves nothing; **Stand on Level Ground** (G) does, as one undoable edit.
+- Totems interact, which the owner asked for and the spec does not have. These depart from it:
+  - Eight operators beyond §5: `heard`, `since`, `below`, `share`, `wake`, `park`, `trade`, `handover`. They are not reserved words, so older projects that use them as names still load.
+  - `handover` lands up to 1024 ticks after it is asked for. The spec applies an edit at the next tick. The engine holds it, and each report lists what is on its way, so the drawing keeps time with the sound. Freezing drops it. It is checked when it lands, like any other edit.
+  - `rotate` and `swap` may name a piece in another totem. The spec keeps them inside one `run`.
+  - A name may come from another totem. The value is worked out once per tick, when first asked for. A change that affects several totems is published to all of them together, or held for all.
+  - `heard` and `since` always speak of the tick before, so evaluation order never shows. `below` speaks of the present tick, because a base is always evaluated before what stands on it.
+  - Projects have an optional `on` for each root. The schema number is still 1. Versions of Totems from before this ignore `on`, and refuse a project that uses the new operators.
+  - A pole's place on the canvas follows its base. This is not an edit and adds nothing to Undo.
+- An edit made while another is on its way to the engine was dropped from the draft if the first had to be redone after an automatic edit. Both are now redone (`Session::handle`).
 - `acidDemoWithSound` can fail on a busy machine. In Low Power Mode with a load average of 6 to 10, 3 of 5 runs with the moving blocks had late messages at the server, and 0 of 4 flat ones. At a load of 1.7 to 3.5, all of 5 and 5 passed, with messages sent at least 59 ms ahead of 60 either way. The test now prints that lead. Whether the movement matters on a loaded machine is not settled; **Flat Blocks** turns it off.
 - The interface adds to §2 without changing its colours or block sizes, except that an empty body is one full row, labelled `+ add`. One click fills an empty place; §3 asks for a double click, which also works.
 
@@ -116,6 +125,7 @@ Everything below was run on 2026-12-29 on one computer: MacBook Air M1, 16 GB, m
 | Clean build | dev, from an empty folder. release and headless built and passed their tests earlier the same day |
 | Packaged app | Starts with no use of the Qt folder, starts scsynth, and closes it when terminated |
 | Acid demo | `test_ui`: the pattern itself. `test_sound_ui`: the first thirteen bars through scsynth, every part heard by the server, none late or dropped. `render` (`build/dev/tests/render PROJECT TICKS OUT.wav [ROOT]`) for levels and tuning |
+| Totems together | `test_between`: listening in either order, shared names, circles and clashes, waking, trading, a trade that meets an edit on its way, poles, saving. `test_ui`: building poles by hand, picking in other totems, the lit roots and flying lists, a handover that lands at the tick the sound changes, the demo's guest. Every note of the acid demo was compared with the version before: only the 303's loudness and the added splash differ |
 | Moving around | `test_ui`: zoom buttons, fit, the map, dragging the canvas |
 | Interface aids | `test_ui`: values, steps, hover hints, `+ add`, buttons beside the selection, places lit during a drag, top bar at 960 × 600 |
 

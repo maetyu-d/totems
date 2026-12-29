@@ -40,9 +40,20 @@ public:
     bool relief() const { return relief_; }
     double stood(const NodeId &root) const;        // 0 lying, 1 standing
     void levelGround();                            // stand everything on one line
-    bool unsettled() const { return slide_.at || !parts_.isEmpty() || rising(); }      // drawn out of its resting place
+    bool unsettled() const { return slide_.at || !parts_.isEmpty() || !flights_.isEmpty() || rising(); }      // drawn out of its resting place
     double liftOf(const NodeId &id) const { return strikes_.value(id).lift; }   // how far a note has it standing out, in world pixels
-    void setRelief(bool on) { relief_ = on; stood_.clear(); slide_ = {}; parts_.clear(); update(); }
+    // What runs through the ground from one totem to another.
+    int flying() const { return int(flights_.size()); }
+    int landed() const { return int(rings_.size()); }
+    struct Link {
+        enum Kind { Shared, Heard, Edits } kind;
+        NodeId from, to;
+        int lane = 0;
+        bool operator==(const Link &o) const { return kind == o.kind && from == o.from && to == o.to; }
+    };
+    const QList<Link> &links() const { return links_; }
+    bool lit(const Link &l) const { return lit_[l.kind].contains(l.from); }
+    void setRelief(bool on) { relief_ = on; stood_.clear(); slide_ = {}; parts_.clear(); flights_.clear(); rings_.clear(); for (auto &l : lit_) l.clear(); update(); }
     bool monochrome() const { return mono_; }
     void setReducedMotion(bool);
     QRectF extent() const;                         // everything on the canvas, in world coordinates
@@ -109,7 +120,7 @@ protected:
 
 private:
     enum class Mode { Idle, Press, Pan, Drag, Scrub, Pickup, PickTarget };
-    struct Drop { Place place; QString why; QRectF line, outline; NodeId root, owner; bool valid = false; };
+    struct Drop { NodeId under; Place place; QString why; QRectF line, outline; NodeId root, owner; bool valid = false; };
 
     void refresh();                                // after any session change
     bool run(const QString &label, std::function<EditError(Document &)>, const QString &mergeKey = {});
@@ -138,6 +149,14 @@ private:
     void commitEditor();
     void closeEditor();
     void beginTargetPick(const NodeId &hole);
+    void beginStacking(const NodeId &root);
+    NodeId pickable(const NodeId &) const;         // what would be picked here: the piece, or its whole totem
+    void restack();                                // put everything that stands on something on top of it
+    NodeId headAt(QPointF world) const;            // the totem that a carried run would stand on
+    std::vector<QPointF> route(const Link &, const std::vector<Ground> &) const;    // on screen
+    void paintRoots(QPainter &) const;
+    QRegion litParts() const;
+    void paintFlights(QPainter &) const;
     void finishTargetPick(const NodeId &);
     void addInside(const NodeId &form);
     void wrap(const NodeId &);
@@ -189,7 +208,7 @@ private:
     int slab(double stood = 1) const;              // pixels of side showing under a whole totem
     bool rising() const;                           // some totem is on its way up or down
     void paintLand(QPainter &) const;
-    void paintPlinth(QPainter &, const QRectF &totem, double stood) const;
+    void paintPlinth(QPainter &, const Root &, const QRectF &totem) const;
     QHash<NodeId, double> stood_;
     mutable QHash<NodeId, RootLayout> layouts_;
     Document shown_;                               // the draft the layouts were built from
@@ -218,7 +237,7 @@ private:
     NodeId scrub_;
     QString scrubBase_, scrubKey_;
     int scrubStep_ = 0;
-    NodeId pickHole_;
+    NodeId pickHole_, stacking_;
 
     Chooser *chooser_;
     Navigator *nav_;
@@ -241,6 +260,20 @@ private:
     bool aimed_ = false;
     double rise_ = 0;                              // 0 to 1: how far the carried piece has left the surface
     Slide slide_;
+    // A piece crossing to where another is. Its way is measured in ticks, so it keeps time with the music.
+    struct Flight { NodeId piece, other; bool swapped; double since, due; int side; };   // swapped: they changed places before setting off
+    struct Ring { NodeId piece; qint64 at; };                    // where one has just landed
+    QList<Flight> flights_;
+    QList<Ring> rings_;
+    std::optional<QPointF> homeOf(const NodeId &) const;
+    double now() const;                            // in ticks, with the fraction, as heard
+    void land(const NodeId &a, const NodeId &b);
+    qint64 tickAt_ = 0;                            // steady time at which tick_ was heard
+    double tickNs_ = 0, flown_ = 0;                // flown_: the moment in ticks at which the flights are drawn
+    qint64 litNow_ = 0, flownNow_ = 0;             // the moments that are drawn, so that a repaint in part agrees with the rest
+    QList<Link> links_;
+    QHash<NodeId, qint64> lit_[3];                 // by kind, then by the totem it starts from: when it was lit
+    QSet<NodeId> crossing_;                        // totems drawn partly from what is in others
     double slid_ = 1;                              // 0 to 1 through the slide
     qint64 paintNs_ = 0;                           // how long the last paint took
     QRegion clip_;                                 // what this paint has to draw

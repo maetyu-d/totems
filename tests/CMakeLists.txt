@@ -10,6 +10,7 @@ totems_test(test_core LIBS totems_core totems_runtime LABELS unit)
 # From tests/random_reference.py
 target_compile_definitions(test_core PRIVATE RANDOM_REF_0=0.6777884484121496 RANDOM_REF_1=0.7076713362249761)
 totems_test(test_runtime LIBS totems_runtime LABELS unit)
+totems_test(test_between LIBS totems_runtime LABELS unit)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)

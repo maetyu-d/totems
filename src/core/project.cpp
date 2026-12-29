@@ -1,5 +1,5 @@
 #include "core/project.h"
-#include "core/language.h"
+#include "core/edit.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -35,7 +35,11 @@ int integer(const QJsonValue &v, int lo, int hi, const char *what) {
 QJsonObject encode(const Project &p, bool nested) {
     const Document &d = p.doc;
     QJsonArray roots, instruments, order, collapsed;
-    for (const Root &r : d.roots) roots << QJsonObject{{QStringLiteral("id"), idText(r.id)}, {QStringLiteral("x"), r.x}, {QStringLiteral("y"), r.y}, {QStringLiteral("armed"), r.armed}};
+    for (const Root &r : d.roots) {
+        QJsonObject o{{QStringLiteral("id"), idText(r.id)}, {QStringLiteral("x"), r.x}, {QStringLiteral("y"), r.y}, {QStringLiteral("armed"), r.armed}};
+        if (!r.on.isNull()) o.insert(QStringLiteral("on"), idText(r.on));
+        roots << o;
+    }
     QJsonObject nodes;
     for (auto it = d.nodes.cbegin(); it != d.nodes.cend(); ++it) {
         QJsonArray kids;
@@ -99,7 +103,7 @@ void checkNode(const NodeId &id, const Node &n, const Document &d) {
         want(Role::Declaration, Tag::Declaration, false);
         want(Role::Control, Tag::Control, true);
         want(Role::Instrument, Tag::Instrument, true);
-        if (c == Tag::Target && r != Role::ListTarget && r != Role::NumberTarget) bad(name() + QStringLiteral(" has a misplaced target"));
+        if (c == Tag::Target && r != Role::ListTarget && r != Role::NumberTarget && r != Role::RunTarget) bad(name() + QStringLiteral(" has a misplaced target"));
         if (d.at(n.children[i]).tag == Tag::Form && d.at(n.children[i]).value == u"run") bad(QStringLiteral("A run is nested"));
     }
 }
@@ -155,6 +159,7 @@ Project decode(const QJsonObject &o, bool nested) {
         root.y = finite(r[u"y"], "y");
         if (!r[u"armed"].isBool()) bad(QStringLiteral("armed must be true or false"));
         root.armed = r[u"armed"].toBool();
+        if (r.contains(u"on") && !readId(r[u"on"].toString(), &root.on)) bad(QStringLiteral("A root stands on something unreadable"));
         const Node &n = d.at(root.id);
         if (root.armed && !(n.tag == Tag::Form && n.value == u"run")) bad(QStringLiteral("Only a run can be armed"));
         if (n.tag == Tag::Bindings || n.tag == Tag::Params) bad(QStringLiteral("A loose %1 group is not allowed").arg(tagName(n.tag)));
@@ -182,6 +187,9 @@ Project decode(const QJsonObject &o, bool nested) {
     if (reached != d.nodes.size()) bad(QStringLiteral("The project contains a cycle"));
     for (auto it = d.nodes.cbegin(); it != d.nodes.cend(); ++it) checkNode(it.key(), it.value(), d);
     d.rebuildParents();
+    const QList<Root> stacked = d.roots;
+    tidyPoles(d);
+    if (stacked != d.roots) bad(QStringLiteral("A pole of totems is not possible as written"));
 
     for (const QJsonValue &v : o[u"instruments"].toArray()) {
         const QJsonObject i = v.toObject();

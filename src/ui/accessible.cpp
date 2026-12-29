@@ -76,7 +76,7 @@ public:
         const Node &n = d.at(id_);
         if (t == QAccessible::Name) {
             QString s = nodeLabel(d, id_);
-            if (const Root *r = d.root(id_); r && n.value == u"run") s += r->armed ? QStringLiteral(", armed") : QStringLiteral(", parked");
+            if (const Root *r = d.root(id_); r && n.value == u"run") { s += r->armed ? QStringLiteral(", armed") : QStringLiteral(", parked"); if (!r->on.isNull()) s += QStringLiteral(", standing on ") + totemName(d, r->on); }
             if (const auto k = kids(d, id_).size()) s += QStringLiteral(", %1 inside").arg(k);
             return s;
         }

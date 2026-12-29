@@ -22,6 +22,25 @@ inline Document docOf(const QList<QByteArray> &sources, bool armed = true) {
     return d;
 }
 
+// As docOf, with every (target name) pointing at a path whose first step is the number of the root.
+inline Document linked(const QList<QByteArray> &sources, const QHash<QString, QList<int>> &aims) {
+    Document d;
+    QHash<NodeId, QString> labels;
+    for (const QByteArray &s : sources) {
+        const ParseResult r = parseScheme(s);
+        if (!r.ok()) qFatal("%s at %d in %s", qPrintable(r.error), r.offset, s.constData());
+        labels.insert(r.labels);
+        for (const Subtree &t : r.roots) { d.insertNodes(t); d.roots << Root{t.root, 0, 0, d.at(t.root).value == u"run"}; }
+    }
+    for (auto it = labels.cbegin(); it != labels.cend(); ++it) {
+        if (!aims.contains(*it)) qFatal("no aim for %s", qPrintable(*it));
+        QList<int> path = aims.value(*it);
+        const NodeId root = d.roots[path.takeFirst()].id;
+        d.nodes[it.key()].value = nodeAtPath(d, root, path).toString(QUuid::WithoutBraces);
+    }
+    return d;
+}
+
 // Session and engine joined without threads.
 struct Rig {
     Engine engine;

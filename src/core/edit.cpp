@@ -17,7 +17,9 @@ void detach(Document &d, const NodeId &id) {
     const NodeId p = d.parent(id);
     if (p.isNull()) {
         const int r = d.rootIndex(id);
-        if (r >= 0) d.roots.removeAt(r);
+        if (r < 0) return;
+        const NodeId under = d.roots.takeAt(r).on;
+        for (Root &o : d.roots) if (o.on == id) o.on = under;   // what stood on it settles onto what it stood on
         return;
     }
     Node &pn = d.nodes[p];
@@ -294,6 +296,7 @@ EditError setArmed(Document &doc, const Registry &reg, const NodeId &root, bool 
 EditError setRootPosition(Document &doc, const NodeId &root, QPointF p) {
     const int i = doc.rootIndex(root);
     if (i < 0) return QStringLiteral("That piece no longer exists");
+    doc.roots[i].on = {};                       // taken off its pole; whatever stands on it comes along
     doc.roots[i].x = p.x();
     doc.roots[i].y = p.y();
     return {};
@@ -304,6 +307,43 @@ EditError shiftRoot(Document &doc, const NodeId &root, int delta) {
     if (i < 0) return QStringLiteral("Only whole pieces have an order");
     if (j < 0 || j >= doc.roots.size()) return delta < 0 ? QStringLiteral("Already first") : QStringLiteral("Already last");
     doc.roots.move(i, j);
+    return {};
+}
+
+NodeId riderOf(const Document &d, const NodeId &root) {
+    for (const Root &r : d.roots) if (!root.isNull() && r.on == root) return r.id;
+    return {};
+}
+
+QList<NodeId> poleFrom(const Document &d, const NodeId &root) {
+    QList<NodeId> out;
+    for (NodeId id = root; !id.isNull() && !out.contains(id); id = riderOf(d, id)) out << id;
+    return out;
+}
+
+void tidyPoles(Document &d) {
+    const auto isRun = [&](const NodeId &id) { return d.rootIndex(id) >= 0 && d.at(id).tag == Tag::Form && d.at(id).value == u"run"; };
+    QSet<NodeId> taken;
+    for (Root &r : d.roots) {
+        if (r.on.isNull()) continue;
+        bool ok = isRun(r.id) && isRun(r.on) && !taken.contains(r.on);
+        NodeId at = r.on;
+        for (qsizetype i = 0; ok && !at.isNull(); ++i) {
+            if (at == r.id || i > d.roots.size()) ok = false;
+            else at = d.root(at) ? d.root(at)->on : NodeId();
+        }
+        if (ok) taken.insert(r.on);
+        else r.on = {};
+    }
+}
+
+EditError stackRoot(Document &doc, const NodeId &upper, const NodeId &lower) {
+    const auto isRun = [&](const NodeId &id) { return doc.rootIndex(id) >= 0 && doc.at(id).tag == Tag::Form && doc.at(id).value == u"run"; };
+    if (!isRun(upper) || !isRun(lower)) return QStringLiteral("Only whole runs can stand on each other");
+    const QList<NodeId> above = poleFrom(doc, upper), pole = poleFrom(doc, lower);
+    if (above.contains(lower)) return QStringLiteral("That one already stands on this");
+    if (pole.contains(upper)) return QStringLiteral("It already stands there");
+    doc.roots[doc.rootIndex(upper)].on = pole.last();
     return {};
 }
 

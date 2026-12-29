@@ -69,7 +69,7 @@ struct Parser {
         int s;
         const QString name = atom(&s);
         if (name == u"target") {
-            if (role != Role::ListTarget && role != Role::NumberTarget) fail(QStringLiteral("A target only belongs in rotate or swap"), s);
+            if (role != Role::ListTarget && role != Role::NumberTarget && role != Role::RunTarget) fail(QStringLiteral("A target only belongs where a totem, list or number is pointed at"), s);
             int ls;
             const QString label = atom(&ls);
             expect(')');
@@ -79,7 +79,7 @@ struct Parser {
         }
         const OpInfo *op = findOperator(name);
         if (!op) fail(QStringLiteral("Unknown form '%1'").arg(name), s);
-        if (role == Role::Instrument || role == Role::ListTarget || role == Role::NumberTarget)
+        if (role == Role::Instrument || role == Role::ListTarget || role == Role::NumberTarget || role == Role::RunTarget)
             fail(QStringLiteral("Expected %1").arg(roleName(role)), s);
         if (op->op == Op::Run && !top) fail(QStringLiteral("run cannot be nested"), s);
         QList<NodeId> kids;

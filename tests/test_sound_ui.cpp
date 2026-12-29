@@ -84,7 +84,7 @@ private Q_SLOTS:
         w.perf.play();
         QTRY_VERIFY2_WITH_TIMEOUT(w.canvas->tick() >= 208, qPrintable(w.perf.server().detail), 45000);   // into the breakdown, by when every part has played
         qInfo("sent at least %.1f ms ahead, of %d", double(w.perf.stats().minLeadNs) / 1e6, w.perf.lookaheadMs());   // tells our lateness from the server's
-        QCOMPARE(parts, (QSet<QString>{"sine", "pad", "kick", "clap", "hat", "acid", "pulse"}));
+        QCOMPARE(parts, (QSet<QString>{"sine", "pad", "kick", "clap", "hat", "acid", "pulse", "noise"}));
         QCOMPARE(refused, 0);
         QCOMPARE(w.perf.omitted(), quint64(0));
         w.perf.stop();

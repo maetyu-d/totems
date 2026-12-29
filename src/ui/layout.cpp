@@ -45,9 +45,19 @@ const QList<QGlyphRun> &Metrics::glyphs(const QString &t) const {
     return *glyphs_.insert(t, runs);
 }
 
+QString totemName(const Document &d, const NodeId &root) {
+    QStringList sounds, names;
+    d.walk(root, [&](const NodeId &, const Node &n) { if (n.tag == Tag::Instrument && !sounds.contains(n.value)) sounds << n.value; });
+    for (const NodeId &c : d.at(root).children)
+        if (d.at(c).value == u"share") for (const NodeId &b : d.at(d.at(c).children.value(0)).children) names << d.at(d.at(b).children.value(0)).value;
+    const QStringList &by = sounds.isEmpty() ? names : sounds;
+    return by.isEmpty() ? QStringLiteral("run") : by.mid(0, 2).join(QStringLiteral(" + ")) + (by.size() > 2 ? QStringLiteral(" …") : QString());
+}
+
 QString targetLabel(const Document &d, const NodeId &t) {
     if (!d.has(t)) return QStringLiteral("missing");
     const Node &n = d.at(t);
+    if (n.tag == Tag::Form && n.value == u"run") return totemName(d, t);
     if (n.tag != Tag::Form) return n.value;
     QStringList s{n.value};
     for (int i = 0; i < std::min<int>(3, int(n.children.size())); ++i) s << (d.at(n.children[i]).tag == Tag::Form ? QStringLiteral("(…)") : d.at(n.children[i]).value);

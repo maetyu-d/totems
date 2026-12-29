@@ -2,6 +2,8 @@
 #pragma once
 #include "core/validate.h"
 #include <array>
+#include <functional>
+#include <optional>
 
 namespace totems {
 
@@ -19,10 +21,25 @@ struct PlayEvent {
 };
 
 struct EditRequest {
-    bool swap = false;
-    quint32 source = 0;             // proposing node
-    quint32 a = 0, b = 0;           // program node indices
+    enum Kind { Rotate, Swap, Trade, Wake, Park } kind = Rotate;
+    NodeId source;                  // proposing node
+    NodeId a, b;                    // in any totem; for wake and park, the totem
     double k = 0;
+    quint64 ahead = 1;              // ticks from now until it happens
+};
+
+// A value in the ground: it outlives the evaluation that made it, so other totems can read it.
+struct Shared {
+    Kind kind = Kind::Number;
+    double num = 0;                 // or 1 for true
+    std::vector<Shared> items;
+    bool operator==(const Shared &) const = default;
+};
+// What one totem can tell of the others at this tick.
+struct Others {
+    const QHash<NodeId, quint64> *lastPlayed = nullptr;     // as of the tick before
+    bool below = false;                                     // the totem it stands on plays at this tick
+    std::function<const Shared *(const Program::Import &)> ground;   // null when the name has no value
 };
 
 struct RootOutput {
@@ -38,9 +55,12 @@ class Evaluator {
 public:
     Evaluator();
     ~Evaluator();
-    RootOutput run(const Program &, const Links &, const TickContext &, bool allowEdits, const NodeId &watch = {});
+    RootOutput run(const Program &, const Links &, const TickContext &, bool allowEdits, const NodeId &watch = {}, const Others &others = {});
+    // The value of a name this program shares. Nothing when it cannot be worked out; the reason is in the diagnostics.
+    std::optional<Shared> share(const Program &, const Links &, const NodeId &decl, const TickContext &, const Others &, RootOutput *, const NodeId &watch = {});
 private:
     struct Impl;
+    void begin(const Program &, const Links &, const TickContext &, bool allowEdits, const NodeId &watch, const Others &, RootOutput *);
     std::unique_ptr<Impl> d;
 };
 

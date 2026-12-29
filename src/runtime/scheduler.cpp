@@ -83,6 +83,7 @@ void SchedulerCore::tick() {
         stats_.minLeadNs = std::min(stats_.minLeadNs, due - now);
         if (due - now < kMinLeadNs) {            // evaluation itself ran out of time
             engine.dropProposals();
+            r.coming = engine.coming();
             r.events.clear();
             r.admitted.clear();
             r.late = true;

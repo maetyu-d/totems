@@ -41,6 +41,7 @@ public:
     bool canRedo() const { return !future_.isEmpty(); }
     QString undoLabel() const { return history_.isEmpty() ? QString() : history_.last().label; }
 
+    void place(const QHash<NodeId, QPointF> &);  // where poles stand once their sizes are known; not an edit
     void setPickup(const QSet<NodeId> &roots);  // protect roots under a gesture
     void setFrozen(bool);
     bool frozen() const { return frozen_; }
@@ -93,6 +94,8 @@ private:
     void pushHistory(Entry);
     void remember();
     bool inFlightHas(const NodeId &root) const;
+    void tie(const NodeId &a, const NodeId &b);  // these two now change together
+    static QSet<NodeId> reread(const Document &a, const Document &b);  // runs whose shared names mean something else
 
     Registry registry_;
     Document draft_, playing_;
@@ -102,6 +105,7 @@ private:
     std::optional<InFlight> inFlight_;
     QHash<NodeId, RootCheck> checks_;
     QSet<NodeId> unchecked_, pickup_, sentLocks_;
+    QSet<NodeId> feeding_;                      // runs the engine has that share names, armed or not
     QHash<NodeId, quint64> revisions_;
     BindingMap bindings_;                       // last known binding of every reference, kept while parked
     QList<NodeId> rebind_;

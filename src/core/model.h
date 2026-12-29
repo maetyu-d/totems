@@ -31,6 +31,7 @@ struct Root {
     NodeId id;
     double x = 0, y = 0;
     bool armed = false;
+    NodeId on = {};                 // the totem this one stands on; null on the ground
     bool operator==(const Root &) const = default;
 };
 
@@ -39,6 +40,7 @@ inline constexpr int nodes = 16384, depth = 64, armedRoots = 128, listItems = 25
 inline constexpr int visits = 4096, frames = 32, rootEvents = 32, rootEdits = 8;
 inline constexpr int tickEvents = 128, tickEdits = 32, arenaBytes = 256 * 1024;
 inline constexpr int voices = 64;
+inline constexpr int sharedDepth = 16, ahead = 1024;     // names worked out from other shared names
 inline constexpr double maxInteger = 9007199254740991.0;
 }
 

@@ -80,6 +80,8 @@ struct Evaluator::Impl {
     int visits = 0, frames = 0, pure = 0;
     qint64 watch = -1;
     std::vector<std::pair<quint32, quint32>> randCounts;
+    const Others *others = nullptr;
+    std::vector<std::optional<Value>> fromGround;
 
     [[noreturn]] static void fail(quint32 n, const QString &m) { throw EvalError{n, m}; }
     void charge(quint32 n, int k = 1) {
@@ -186,6 +188,25 @@ struct Evaluator::Impl {
             for (const Env *f = e; f; f = f->next)
                 if (f->decl == quint32(nd.ref)) return f->value;
             fail(n, QStringLiteral("This name has no value here"));
+        case Op::Ground: {
+            std::optional<Value> &v = fromGround[size_t(nd.ref)];
+            if (!v) {
+                const Program::Import &want = p->imports[size_t(nd.ref)];
+                const Shared *s = others->ground ? others->ground(want) : nullptr;
+                if (!s) fail(n, QStringLiteral("'%1' has no value now").arg(want.name));
+                v = surface(n, *s);
+            }
+            return *v;
+        }
+        case Op::Share: return {};                              // worked out when it is asked for
+        case Op::Below: return Value::boolean(others->below);
+        case Op::Heard: case Op::Since: {
+            const NodeId to = aimOf(kid(n, 0));
+            const auto it = others->lastPlayed ? others->lastPlayed->constFind(to) : QHash<NodeId, quint64>::const_iterator();
+            const bool ever = others->lastPlayed && it != others->lastPlayed->cend();
+            const double ago = ever ? double(cx->tick - *it) : 1e6;
+            return nd.op == Op::Heard ? Value::boolean(ago == 1) : Value::number(ago);
+        }
         case Op::Run: case Op::Do: {
             const Value v = body(n, 0, e);
             return nd.op == Op::Run ? Value() : v;
@@ -292,9 +313,29 @@ struct Evaluator::Impl {
             return Value::number(lo == hi ? lo : randomBetween(lo, hi, randomUnit(cx->seed, p->ids[n], cx->tick, k)));
         }
         case Op::Play: return play(n, e);
-        case Op::Rotate: case Op::Swap: return edit(n, e);
+        case Op::Rotate: case Op::Swap: case Op::Trade: case Op::Handover: case Op::Wake: case Op::Park: return edit(n, e);
         default: fail(n, QStringLiteral("This cannot be evaluated"));
         }
+    }
+
+    NodeId aimOf(quint32 target) const { const qint32 r = p->nodes[target].ref; return r < 0 ? NodeId() : p->aims[size_t(r)]; }
+
+    Value surface(quint32 n, const Shared &s) {
+        if (s.kind == Kind::Number) return Value::number(s.num);
+        if (s.kind == Kind::Bool) return Value::boolean(s.num != 0);
+        charge(n, int(s.items.size()) + 1);
+        Value *items = alloc<Value>(n, s.items.size());
+        for (size_t i = 0; i < s.items.size(); ++i) items[i] = surface(n, s.items[i]);
+        return makeList(n, items, quint32(s.items.size()));
+    }
+    Shared bury(quint32 n, const Value &v) {
+        if (v.kind == Kind::Number) return {Kind::Number, v.num, {}};
+        if (v.kind == Kind::Bool) return {Kind::Bool, v.flag ? 1.0 : 0.0, {}};
+        if (v.kind != Kind::List) fail(n, QStringLiteral("Only numbers, tests and lists can be shared"));
+        charge(n, int(v.list->size) + 1);
+        Shared s{Kind::List, 0, {}};
+        for (quint32 i = 0; i < v.list->size; ++i) s.items.push_back(bury(n, v.list->items[i]));
+        return s;
     }
 
     Value makeList(quint32 n, const Value *items, quint32 size) {
@@ -335,18 +376,24 @@ struct Evaluator::Impl {
     }
 
     Value edit(quint32 n, const Env *e) {
-        if (pure) fail(n, QStringLiteral("rotate and swap cannot be used inside a calculation"));
-        const bool swap = p->nodes[n].op == Op::Swap;
-        const quint32 ka = kid(n, 0), kb = kid(n, 1);
-        EditRequest r{swap, n, 0, 0, 0};
-        if (!swap) { Pure g(*this); r.k = integer(kb, e); }
-        const qint32 a = p->nodes[ka].ref, b = swap ? p->nodes[kb].ref : 0;
-        if (a < 0 || b < 0) {
-            out->diagnostics << Diagnostic{a < 0 ? p->ids[ka] : p->ids[kb], QStringLiteral("The target is missing, so this edit does nothing"), false};
+        const Op op = p->nodes[n].op;
+        if (pure) fail(n, QStringLiteral("Edits cannot be used inside a calculation"));
+        const bool two = op == Op::Swap || op == Op::Trade || op == Op::Handover;
+        const quint32 ka = kid(n, 0), kb = two || op == Op::Rotate ? kid(n, 1) : ka;
+        EditRequest r{op == Op::Rotate ? EditRequest::Rotate : op == Op::Swap ? EditRequest::Swap : op == Op::Trade || op == Op::Handover ? EditRequest::Trade : op == Op::Wake ? EditRequest::Wake : EditRequest::Park, p->ids[n], aimOf(ka), {}, 0};
+        if (op == Op::Rotate) { Pure g(*this); r.k = integer(kb, e); }
+        if (two) r.b = aimOf(kb);
+        if (op == Op::Handover) {
+            Pure g(*this);
+            const quint32 kc = kid(n, 2);
+            const double v = integer(kc, e);
+            if (v < 1 || v > limits::ahead) fail(kc, QStringLiteral("A handover needs from 1 to %1 ticks, got %2").arg(limits::ahead).arg(formatNumber(v)));
+            r.ahead = quint64(v);
+        }
+        if (r.a.isNull() || (two && r.b.isNull())) {
+            out->diagnostics << Diagnostic{r.a.isNull() ? p->ids[ka] : p->ids[kb], QStringLiteral("The target is missing, so this edit does nothing"), false};
             return {};
         }
-        r.a = quint32(a);
-        r.b = quint32(b);
         if (!allowEdits) return {};
         if (out->edits.size() >= size_t(limits::rootEdits)) fail(n, QStringLiteral("More than %1 edits in one tick").arg(limits::rootEdits));
         out->edits.push_back(r);
@@ -357,20 +404,26 @@ struct Evaluator::Impl {
 Evaluator::Evaluator() : d(std::make_unique<Impl>()) {}
 Evaluator::~Evaluator() = default;
 
-RootOutput Evaluator::run(const Program &p, const Links &l, const TickContext &cx, bool allowEdits, const NodeId &watch) {
-    RootOutput out;
+void Evaluator::begin(const Program &p, const Links &l, const TickContext &cx, bool allowEdits, const NodeId &watch, const Others &others, RootOutput *out) {
     d->used = 0;
     d->p = &p;
     d->l = &l;
     d->cx = &cx;
-    d->out = &out;
+    d->out = out;
+    d->others = &others;
     d->allowEdits = allowEdits;
     d->visits = d->frames = d->pure = 0;
     d->randCounts.clear();
+    d->fromGround.assign(p.imports.size(), {});
     d->watch = -1;
     if (!watch.isNull())
         for (size_t i = 0; i < p.ids.size(); ++i)
             if (p.ids[i] == watch) { d->watch = qint64(i); break; }
+}
+
+RootOutput Evaluator::run(const Program &p, const Links &l, const TickContext &cx, bool allowEdits, const NodeId &watch, const Others &others) {
+    RootOutput out;
+    begin(p, l, cx, allowEdits, watch, others, &out);
     try {
         d->eval(0, nullptr);
     } catch (const EvalError &e) {
@@ -381,6 +434,23 @@ RootOutput Evaluator::run(const Program &p, const Links &l, const TickContext &c
     }
     out.visits = d->visits;
     return out;
+}
+
+std::optional<Shared> Evaluator::share(const Program &p, const Links &l, const NodeId &decl, const TickContext &cx, const Others &others, RootOutput *out, const NodeId &watch) {
+    const auto it = p.shares.constFind(decl);
+    if (it == p.shares.cend()) return {};
+    begin(p, l, cx, false, watch, others, out);
+    d->pure = 1;
+    std::optional<Shared> got;
+    try {
+        const quint32 value = d->kid(*it, 1);
+        got = d->bury(value, d->eval(value, nullptr));
+    } catch (const EvalError &e) {
+        out->ok = false;
+        out->diagnostics << Diagnostic{p.ids[e.node], e.message, true};
+    }
+    out->visits = std::max(out->visits, d->visits);
+    return got;
 }
 
 }

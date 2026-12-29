@@ -26,6 +26,9 @@ struct Compiler {
     std::shared_ptr<Links> links = std::make_shared<Links>();
     struct Scope { QString name; quint32 decl; Type type; };
     std::vector<Scope> scope;
+    QList<SharedName> shared = sharedNames(doc);
+    QHash<QString, SharedName> reach = {};
+    NodeId sharing = {};                    // the shared name whose value is being compiled
 
     void error(const NodeId &n, const QString &m) { out.diagnostics << Diagnostic{n, m, true}; }
     void warn(const NodeId &n, const QString &m) { out.diagnostics << Diagnostic{n, m, false}; }
@@ -128,6 +131,15 @@ struct Compiler {
                     t.effect = Effect::Pure;
                     return t;
                 }
+            if (const auto it = reach.constFind(n.value); it != reach.cend()) {
+                if (!sharing.isNull() && reaches(it->decl, sharing)) error(id, QStringLiteral("'%1' would depend on itself").arg(n.value));
+                leaf(parent, k, id, Op::Ground, 0, Kind::Unknown);
+                size_t at = 0;
+                while (at < prog->imports.size() && prog->imports[at].decl != it->decl) ++at;
+                if (at == prog->imports.size()) prog->imports.push_back({it->root, it->decl, it->name});
+                prog->nodes.back().ref = qint32(at);
+                return unknown;
+            }
             error(id, QStringLiteral("Nothing here is named '%1'").arg(n.value));
             return unknown;
         }
@@ -135,6 +147,69 @@ struct Compiler {
         default:
             error(id, QStringLiteral("A %1 does not belong here").arg(tagName(n.tag)));
             return unknown;
+        }
+    }
+
+    // Does working out the shared name `from` need `to`?
+    bool reaches(const NodeId &from, const NodeId &to) const {
+        QSet<NodeId> seen;
+        QList<NodeId> todo{from};
+        while (!todo.isEmpty()) {
+            const NodeId decl = todo.takeLast();
+            if (decl == to) return true;
+            if (seen.contains(decl)) continue;
+            seen.insert(decl);
+            BindingMap means;
+            resolveBindings(doc, doc.rootOf(decl), &means);
+            doc.walk(doc.at(doc.parent(decl)).children.value(1), [&](const NodeId &id, const Node &) {
+                const NodeId d = means.value(id);
+                if (std::any_of(shared.begin(), shared.end(), [&](const SharedName &x) { return x.decl == d; })) todo << d;
+            });
+        }
+        return false;
+    }
+
+    // Leaves for the targets of an operator. What they point at may be in any totem.
+    void aim(quint32 self, int i, const NodeId &id, Role role) {
+        const Node &c = doc.at(id);
+        if (c.tag == Tag::Hole) { error(id, QStringLiteral("Pick a target")); return; }
+        if (c.tag != Tag::Target) { error(id, QStringLiteral("Only a target can go here")); return; }
+        const NodeId to = NodeId::fromString(c.value);
+        leaf(self, i, id, Op::Target, 0, Kind::Unknown);
+        const QString why = targetProblem(to, role);
+        if (why.isEmpty()) { prog->nodes.back().ref = qint32(prog->aims.size()); prog->aims.push_back(to); }
+        else warn(id, why + QStringLiteral("; this does nothing"));
+    }
+
+    void share(quint32 self, const Node &n, int depth) {
+        const NodeId groupId = n.children[0];
+        const Node &g = doc.at(groupId);
+        if (g.tag != Tag::Bindings) { error(groupId, QStringLiteral("share needs its names first")); return; }
+        const quint32 gi = addNode(groupId, Op::Bindings, int(g.children.size()), g);
+        link(self, 0, gi);
+        std::vector<Scope> own;
+        const bool open = !doc.root(prog->rootId) || doc.root(prog->rootId)->on.isNull();
+        for (int i = 0; i < g.children.size(); ++i) {
+            const Node &b = doc.at(g.children[i]);
+            if (b.tag != Tag::Binding || b.children.size() != 2 || doc.at(b.children[0]).tag != Tag::Declaration) { error(g.children[i], QStringLiteral("Not a binding")); continue; }
+            const quint32 bi = addNode(g.children[i], Op::Binding, 2, b);
+            link(gi, i, bi);
+            const NodeId decl = b.children[0];
+            const QString name = doc.at(decl).value;
+            leaf(bi, 0, decl, Op::Declaration, 0, Kind::Unknown);
+            checkName(decl, name, own);
+            for (const SharedName &x : std::as_const(shared)) {      // the first to share a name keeps it
+                if (x.decl == decl) break;
+                const Root *o = doc.root(x.root);
+                if (x.name == name && (x.root == prog->rootId || (open && o && o->on.isNull()))) { error(decl, QStringLiteral("'%1' is already shared by another totem").arg(name)); break; }
+            }
+            sharing = decl;
+            const Type v = expr(bi, 1, b.children[1], true, depth + 3);
+            sharing = {};
+            expect(b.children[1], v, Role::Value, true);
+            if (v.kind == Kind::Closure) error(b.children[1], QStringLiteral("A function cannot be shared, only numbers, tests and lists"));
+            prog->shares.insert(decl, bi);
+            own.push_back({name, quint32(prog->nodes.size()), Type{}});
         }
     }
 
@@ -196,26 +271,25 @@ struct Compiler {
             return t;
         }
         case Op::Play: play(self, n, depth); t.effect = Effect::Effect; break;
-        case Op::Rotate: case Op::Swap: {
-            prog->hasEdits = true;
-            for (int i = 0; i < 2; ++i) {
-                const Node &c = doc.at(n.children[i]);
-                if (o->op == Op::Rotate && i == 1) {
-                    expect(n.children[1], expr(self, 1, n.children[1], true, depth + 1), Role::Integer, true);
-                } else if (c.tag == Tag::Target) {
-                    const NodeId to = NodeId::fromString(c.value);
-                    leaf(self, i, n.children[i], Op::Target, 0, Kind::Unknown);
-                    const QString why = targetProblem(to, o->op);
-                    if (!why.isEmpty()) warn(n.children[i], why + QStringLiteral("; this edit does nothing"));
-                } else if (c.tag == Tag::Hole) {
-                    error(n.children[i], QStringLiteral("Pick a target"));
-                } else {
-                    error(n.children[i], QStringLiteral("Only a target can go here"));
-                }
-            }
+        case Op::Rotate:
+            aim(self, 0, n.children[0], Role::ListTarget);
+            expect(n.children[1], expr(self, 1, n.children[1], true, depth + 1), Role::Integer, true);
             t.effect = Effect::Effect;
             break;
-        }
+        case Op::Handover:
+            for (int i = 0; i < 2; ++i) aim(self, i, n.children[i], Role::ListTarget);
+            expect(n.children[2], expr(self, 2, n.children[2], true, depth + 1), Role::PositiveInteger, true);
+            t.effect = Effect::Effect;
+            break;
+        case Op::Swap: case Op::Trade: case Op::Wake: case Op::Park: case Op::Heard: case Op::Since:
+            for (int i = 0; i < count; ++i) aim(self, i, n.children[i], roleAt(n, i));
+            if (o->effect) t.effect = Effect::Effect;
+            break;
+        case Op::Share:
+            if (parent != 0 || prog->nodes[0].op != Op::Run) error(id, QStringLiteral("share belongs directly inside a run"));
+            share(self, n, depth);
+            t.effect = Effect::Effect;
+            break;
         default:
             if (o->op == Op::List && count > limits::listItems)
                 error(id, QStringLiteral("A list can hold at most %1 items").arg(limits::listItems));
@@ -227,13 +301,14 @@ struct Compiler {
         return t;
     }
 
-    QString targetProblem(const NodeId &to, Op op) const {
+    QString targetProblem(const NodeId &to, Role role) const {
         if (!doc.has(to)) return QStringLiteral("The target no longer exists");
-        if (doc.rootOf(to) != prog->rootId) return QStringLiteral("The target is outside this Run");
+        const Node &top = doc.at(doc.rootOf(to));
+        if (top.tag != Tag::Form || top.value != u"run") return QStringLiteral("The target is not in a run");
         const Node &n = doc.at(to);
-        if (op == Op::Rotate && !(n.tag == Tag::Form && n.value == u"list" && !n.children.isEmpty()))
-            return QStringLiteral("rotate needs a list with items in it");
-        if (op == Op::Swap && n.tag != Tag::Number) return QStringLiteral("swap needs a number");
+        if (role == Role::ListTarget && !(n.tag == Tag::Form && n.value == u"list" && !n.children.isEmpty())) return QStringLiteral("The target is not a list with items in it");
+        if (role == Role::NumberTarget && n.tag != Tag::Number) return QStringLiteral("The target is not a number");
+        if (role == Role::RunTarget && doc.rootOf(to) != to) return QStringLiteral("The target is not a whole totem");
         return {};
     }
 
@@ -334,13 +409,40 @@ struct Compiler {
 
 }
 
-void resolveBindings(const Document &doc, const NodeId &root, BindingMap *out) {
+QList<SharedName> sharedNames(const Document &doc) {
+    QList<SharedName> out;
+    for (const Root &r : doc.roots) {
+        const Node &run = doc.at(r.id);
+        if (run.tag != Tag::Form || run.value != u"run") continue;
+        for (const NodeId &c : run.children) {
+            const Node &n = doc.at(c);
+            if (n.tag != Tag::Form || n.value != u"share") continue;
+            for (const NodeId &b : doc.at(n.children.value(0)).children)
+                if (const NodeId decl = doc.at(b).children.value(0); !decl.isNull()) out << SharedName{r.id, decl, doc.at(decl).value};
+        }
+    }
+    return out;
+}
+
+QHash<QString, SharedName> namesReaching(const Document &doc, const QList<SharedName> &all, const NodeId &root) {
+    QHash<QString, SharedName> out;
+    if (all.isEmpty()) return out;
+    const auto from = [&](const NodeId &id) { for (const SharedName &s : all) if (s.root == id && !out.contains(s.name)) out.insert(s.name, s); };
+    int guard = 0;
+    for (NodeId id = root; !id.isNull() && guard++ <= doc.roots.size(); id = doc.root(id) ? doc.root(id)->on : NodeId()) from(id);   // its own, then down the pole
+    for (const Root &r : doc.roots) if (r.on.isNull()) from(r.id);                                                                  // then the ground
+    return out;
+}
+
+static void resolveIn(const Document &doc, const QList<SharedName> &all, const NodeId &root, BindingMap *out) {
+    const QHash<QString, SharedName> reach = namesReaching(doc, all, root);
     QList<QPair<QString, NodeId>> scope;
     std::function<void(const NodeId &)> go = [&](const NodeId &id) {
         const Node &n = doc.at(id);
         if (n.tag == Tag::Reference) {
             for (qsizetype i = scope.size(); i-- > 0;)
-                if (scope[i].first == n.value) { out->insert(id, scope[i].second); break; }
+                if (scope[i].first == n.value) { out->insert(id, scope[i].second); return; }
+            if (const auto it = reach.constFind(n.value); it != reach.cend() && !findBuiltin(n.value)) out->insert(id, it->decl);
             return;
         }
         const Node &g = n.children.isEmpty() ? n : doc.at(n.children[0]);
@@ -365,9 +467,12 @@ void resolveBindings(const Document &doc, const NodeId &root, BindingMap *out) {
     go(root);
 }
 
+void resolveBindings(const Document &doc, const NodeId &root, BindingMap *out) { resolveIn(doc, sharedNames(doc), root, out); }
+
 BindingMap resolveBindings(const Document &doc) {
     BindingMap m;
-    for (const Root &r : doc.roots) resolveBindings(doc, r.id, &m);
+    const QList<SharedName> all = sharedNames(doc);
+    for (const Root &r : doc.roots) resolveIn(doc, all, r.id, &m);
     return m;
 }
 
@@ -383,12 +488,16 @@ QList<NodeId> scopeAt(const Document &doc, const NodeId &node) {
             else if (g.tag == Tag::Bindings && !doc.at(c).children.isEmpty()) out << doc.at(c).children[0];
         }
     }
+    if (const QList<SharedName> all = sharedNames(doc); !all.isEmpty())
+        for (const SharedName &s : namesReaching(doc, all, doc.rootOf(node)))
+            if (!doc.isAncestorOrSelf(doc.parent(s.decl), node)) out << s.decl;      // a value cannot use its own name
     return out;
 }
 
 RootCheck compileRoot(const Document &doc, const NodeId &root, const Registry &reg) {
     Compiler c{doc, reg, {}, std::make_shared<Program>(), std::make_shared<Links>(), {}};
     c.prog->rootId = root;
+    c.reach = namesReaching(doc, c.shared, root);
     const Node &n = doc.at(root);
     if (n.tag != Tag::Form || n.value != u"run") {
         c.error(root, QStringLiteral("Only a run can be armed"));
@@ -398,16 +507,8 @@ RootCheck compileRoot(const Document &doc, const NodeId &root, const Registry &r
     for (const Diagnostic &d : std::as_const(c.out.diagnostics))
         if (d.error) return c.out;
     c.prog->initial = c.links;
-    // Index only what edits can reach; lookups during a tick stay small.
-    if (c.prog->hasEdits)
-        for (size_t i = 0; i < c.prog->nodes.size(); ++i)
-            if (c.prog->nodes[i].op == Op::List || c.prog->nodes[i].op == Op::Number || c.prog->nodes[i].op == Op::Target)
-                c.prog->targets.insert(c.prog->ids[i], quint32(i));
     for (size_t i = 0; i < c.prog->nodes.size(); ++i)
-        if (c.prog->nodes[i].op == Op::Target) {
-            const NodeId to = NodeId::fromString(doc.at(c.prog->ids[i]).value);
-            c.prog->nodes[i].ref = c.prog->targets.contains(to) ? qint32(c.prog->targets.value(to)) : -1;
-        }
+        if (c.prog->nodes[i].op == Op::List || c.prog->nodes[i].op == Op::Number) c.prog->targets.insert(c.prog->ids[i], quint32(i));
     c.out.ok = true;
     c.out.program = c.prog;
     return c.out;
@@ -444,7 +545,7 @@ QString roleMismatch(const Document &doc, const NodeId &id, Role role) {
     case Role::Params: return n.tag == Tag::Params ? QString() : no;
     case Role::Binding: return n.tag == Tag::Binding ? QString() : no;
     case Role::Declaration: return n.tag == Tag::Declaration ? QString() : no;
-    case Role::ListTarget: case Role::NumberTarget: return n.tag == Tag::Target ? QString() : no;
+    case Role::ListTarget: case Role::NumberTarget: case Role::RunTarget: return n.tag == Tag::Target ? QString() : no;
     default: break;
     }
     if (n.tag == Tag::Form && n.value == u"run") return QStringLiteral("A run cannot go inside another expression");

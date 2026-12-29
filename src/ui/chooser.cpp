@@ -26,8 +26,8 @@ QList<Choice> choicesFor(const Document &d, const Registry &reg, const Place &pl
     else if (pl.kind == Place::Insert) { parent = pl.parent; index = pl.before.isNull() ? int(d.at(parent).children.size()) : int(d.at(parent).children.indexOf(pl.before)); }
     const Role role = parent.isNull() ? Role::Body : roleAt(d.at(parent), index);
 
-    if (role == Role::ListTarget || role == Role::NumberTarget) {
-        out << Choice{QStringLiteral("Pick a target…"), role == Role::ListTarget ? QStringLiteral("then choose a list in this Run") : QStringLiteral("then choose a number in this Run"), QStringLiteral("Edits"), {}, QStringLiteral("pick")};
+    if (role == Role::ListTarget || role == Role::NumberTarget || role == Role::RunTarget) {
+        out << Choice{QStringLiteral("Pick a target…"), role == Role::RunTarget ? QStringLiteral("then choose a totem") : role == Role::ListTarget ? QStringLiteral("then choose a list in any totem") : QStringLiteral("then choose a number in any totem"), QStringLiteral("Edits"), {}, QStringLiteral("pick")};
         return out;
     }
     if (role == Role::Instrument) {

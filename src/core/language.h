@@ -7,8 +7,10 @@ namespace totems {
 enum class Op : quint8 {
     Run, When, If, Do, Let, Lambda, Call, Add, Mul, Sub, Div, Pow, Mod, ZMod, Eq, Lt, Gt, And, Or, Not,
     List, Len, At, Cycle, Map, Rand, Play, Rotate, Swap,
+    // Between totems. These words came later, so they stay free to use as names.
+    Heard, Since, Below, Share, Wake, Park, Trade, Handover,
     // Leaves and structural nodes, in compiled programs only.
-    Number, Boolean, Clock, Beat, Time, Bpm, Tpb, Local, Bindings, Params, Binding, Declaration, Control,
+    Number, Boolean, Clock, Beat, Time, Bpm, Tpb, Local, Ground, Bindings, Params, Binding, Declaration, Control,
     Instrument, Target
 };
 
@@ -18,7 +20,7 @@ QString kindName(Kind);
 // What a slot expects.
 enum class Role : quint8 {
     None, Number, Integer, PositiveInteger, Bool, List, Closure, Value, Body,
-    Instrument, Control, Bindings, Params, Binding, Declaration, ListTarget, NumberTarget
+    Instrument, Control, Bindings, Params, Binding, Declaration, ListTarget, NumberTarget, RunTarget
 };
 QString roleName(Role);
 

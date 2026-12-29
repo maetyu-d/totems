@@ -54,6 +54,20 @@ An armed totem stands: it has a thick side and a stone plinth, and the ground ri
 
 Press **G**, or choose **Edit, Stand on Level Ground**, to stand every armed totem on one line with the parked ones lying below. This moves them, and Undo puts them back.
 
+## Totems together
+
+![Two totems trading lists, with roots lit between them](img/between-totems.png)
+
+Totems can listen to each other, share names, stand on each other, and wake or trade with each other. Add these blocks with **Add**. Where a block needs a target, choose **Pick a target…**, then click anywhere on another totem, or on the list or number you mean.
+
+- **Listening.** `heard` is true on the tick after a totem plays. `since` counts the ticks since it last played, or gives a million if it has not. The answer is always about the tick before, so the order of the totems never matters.
+- **Sharing names.** Put `share` directly inside a `run` and name some values. Every other totem can then use those names, at the same tick, even if the one that shares is parked. Change the value once and all of them follow. Numbers, tests and lists can be shared. Each name can be shared by only one totem at a time.
+- **Poles.** Drop one totem on the head of another to stand it there, or use **Edit, Stand on Another Totem…**. In the upper one, `below` is true on the very tick that the one beneath plays. Moving the base moves the pole. Drag a totem off, or choose **Step Down**, to take it away with whatever stands on it. Names shared by a totem that stands on another reach only those above it in that pole.
+- **Waking and trading.** `wake` arms a totem and `park` parks one, from the next tick. `trade` exchanges two lists, and `rotate` and `swap` can also reach into other totems. These are automatic edits, so they need **Edits live**, and Undo takes them back. A list that uses a name from outside itself cannot be traded.
+- **Handing over on the beat.** `handover` is a trade that is called ahead: its last number says how many ticks from now it lands. The two lists lift out and hop across, one hop to a beat, each with the number of beats left. They drop into place on the very tick that the sound changes. Freezing edits, or parking the totem that called it, calls it off.
+
+The links run through the ground as roots: purple for shared names, orange for listening, grey for edits. Light travels along one when something passes. Lists that trade places hop across on the beat, and both places ring when they land. A plain `trade` changes the sound first, and its lists then take four beats to cross. **Flat Blocks** hides all of this, and **Reduced Motion** keeps the roots but stops the movement.
+
 ## Moving blocks
 
 Pick a block up and it rises out of its socket. Where it can go in between two others, they part a little to show the place. Let go and it falls in, its new neighbours make room, and the gap it left closes. Aim by where the blocks rest: they part only in the drawing.
@@ -101,14 +115,15 @@ Useful to know:
 
 ## The acid demo
 
-Open **File, Open Example, Acid**. Each part is its own totem, left to right: kick, clap, hats, 303, melody, chords with pads, and effects. It opens at their feet. Drag the canvas down, or drag in the map, to see the tops, where the lists that arrange the piece are. Click the triangles to bring parts in and out while it plays.
+Open **File, Open Example, Acid**. The first totem conducts: it shares **section**, **bar** and **gap**, the last being the beat of silence, with all the others. Then each part is its own totem, left to right: kick, clap, hats, 303, melody, chords with pads, and effects. It opens at their feet. Drag the canvas down, or drag in the map, to see the tops, where the lists that arrange the piece are. Click the triangles to bring parts in and out while it plays.
 
 Things to try, all while it runs:
 
 - Drop one of the spare lists lying on the far right onto the 303's **note** list.
 - Change numbers in the **push** list: 0 is a rest, 1 a note, 2 an accent.
 - Scrub `:res` on the 303, or change its `:glide` list, which sets where each note slides from, in semitones.
-- Arm the spare percussion lying on the right. Press G to stand it with the others.
+- Arm the dim percussion totem at the right yourself.
+- Change the **bar** list in the first totem: the harmony of every part moves together.
 
 The piece has ten sections of four bars, about 75 seconds in all, and then goes round again:
 
@@ -125,7 +140,9 @@ The piece has ten sections of four bars, about 75 seconds in all, and then goes 
 | Strip down | Kick, 303 and hats |
 | Outro | The melody and pads return over a soft kick |
 
-Each part starts with a list holding one number for each section, and the present one has a white edge. 0 leaves the part out, and a bigger number is louder, so these lists are the arrangement. The 303 also has **filter**, how bright each section starts, and **climb**, how far it opens by the end. Its **duck** list dips it on each beat to make room for the kick.
+Each part starts with a list holding one number for each section, and the present one has a white edge. 0 leaves the part out, and a bigger number is louder, so these lists are the arrangement. The 303 also has **filter**, how bright each section starts, and **climb**, how far it opens by the end. Its **duck** listens to the kick and dips the 303 just after each one. A small splash stands on the clap and plays whenever it does.
+
+Click **Edits frozen** to make edits live, and the conductor trades bass lines between the 303 and the dim percussion totem at the right, halfway through every section. Each trade is called a bar ahead and lands on the downbeat of the third bar, the first about four seconds in. Press **0** to see the lists hop across. For the full drop the conductor also wakes that totem, which lies down again afterwards.
 
 Notes count in semitones above A; -1 in the melody is a rest. The sums are folded, so click a small triangle to see one.
 
@@ -138,7 +155,7 @@ Open **File, Open Example, Rotating list**. Its `rotate` moves the first item of
 - The bar button reads **Edits off**, **Edits live** or **Edits frozen**. Click it to go live, and again to freeze.
 - Freezing keeps the present order. Undo returns the order from before the changes, as one step.
 - Your own edit always wins over an automatic one.
-- For `rotate` and `swap`, choose **Pick a target…** in the empty place, then click the list or number in the same `run`.
+- For `rotate` and `swap`, choose **Pick a target…** in the empty place, then click the list or number, in any totem.
 
 ## Files
 
@@ -230,7 +247,20 @@ The chooser (N) lists these with your instruments. Type to search.
 
 | Block | What it does |
 |---|---|
-| `rotate` | Rotate a list in this Run by k places |
-| `swap` | Exchange two numbers in this Run |
+| `rotate` | Rotate a list, here or in another totem, by k places |
+| `swap` | Exchange two numbers, here or in other totems |
+| `wake` | Arm a totem from the next tick |
+| `park` | Park a totem from the next tick |
+| `trade` | Exchange two lists, here or in other totems |
+| `handover` | Exchange two lists this many ticks from now, hopping across on the beat |
+
+**Totems**
+
+| Block | What it does |
+|---|---|
+| `heard` | Did that totem play on the tick before this one |
+| `since` | Ticks since that totem last played; a million if it has not |
+| `below` | Does the totem this one stands on play now |
+| `share` | Name values for every totem to use |
 
 `clock` is the number of the current tick, starting at 0. `true` and `false` are also available.
