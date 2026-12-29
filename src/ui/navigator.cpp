@@ -29,11 +29,16 @@ void Overview::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.fillRect(rect(), QColor(0x1a, 0x1a, 0x1a));
     const QTransform t = map();
+    const bool land = canvas_->relief();
+    if (land) for (const Canvas::Ground &g : canvas_->ground()) {      // a skyline, on the same ground
+        const double x = std::max(0.0, t.m11() * g.from + t.dx()), right = std::min(double(width()), t.m11() * g.to + t.dx()), y = std::max(0.0, t.m22() * g.y + t.dy());
+        if (right > x && y < height()) p.fillRect(QRectF(x, y, right - x, height() - y), canvas_->monochrome() ? QColor(48, 48, 48) : QColor(62, 46, 33));
+    }
     for (const Root &r : canvas_->document().roots) {
         QRectF b = t.mapRect(canvas_->layoutOf(r.id).bounds().translated(r.x, r.y));
         b.setWidth(std::max(2.0, b.width()));
         b.setHeight(std::max(2.0, b.height()));
-        p.fillRect(b, r.armed ? lookFor(Tag::Form, {}, false, canvas_->monochrome()).fill : QColor(0x77, 0x77, 0x77));
+        p.fillRect(b, r.armed ? lookFor(Tag::Form, {}, false, canvas_->monochrome()).fill : land ? QColor(0x5a, 0x55, 0x50) : QColor(0x77, 0x77, 0x77));
     }
     p.setPen(QColor(0x66, 0x66, 0x66));
     p.drawRect(rect().adjusted(0, 0, -1, -1));
@@ -85,7 +90,8 @@ Navigator::Navigator(Canvas *c) : QWidget(c), canvas_(c), map_(new Overview(c, t
 }
 
 void Navigator::refresh() {
-    // Runs on every pan and zoom, so it touches only what has changed.
+    // Runs on every pan, zoom and edit, so it touches only what has changed.
+    map_->update();
     if (const QString s = QStringLiteral("%1%").arg(qRound(canvas_->view.zoom * 100)); s != scale_->text()) scale_->setText(s);
     const QRectF all = canvas_->extent();
     const bool want = map_->cursor().shape() == Qt::ClosedHandCursor || (!all.isEmpty() && !inView(canvas_).adjusted(-1, -1, 1, 1).contains(all));

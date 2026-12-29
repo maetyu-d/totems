@@ -34,9 +34,15 @@ public:
     void setTextScale(double);
     double textScale() const { return textScale_; }
     void setMonochrome(bool);
-    bool unsettled() const { return slide_.at || !parts_.isEmpty(); }      // drawn out of its resting place
+    // The land the totems stand on, left to right in world coordinates: flat stretches that meet each armed totem's plinth.
+    struct Ground { double from, to, y; };
+    std::vector<Ground> ground() const;
+    bool relief() const { return relief_; }
+    double stood(const NodeId &root) const;        // 0 lying, 1 standing
+    void levelGround();                            // stand everything on one line
+    bool unsettled() const { return slide_.at || !parts_.isEmpty() || rising(); }      // drawn out of its resting place
     double liftOf(const NodeId &id) const { return strikes_.value(id).lift; }   // how far a note has it standing out, in world pixels
-    void setRelief(bool on) { relief_ = on; slide_ = {}; parts_.clear(); update(); }
+    void setRelief(bool on) { relief_ = on; stood_.clear(); slide_ = {}; parts_.clear(); update(); }
     bool monochrome() const { return mono_; }
     void setReducedMotion(bool);
     QRectF extent() const;                         // everything on the canvas, in world coordinates
@@ -180,7 +186,11 @@ private:
     double textScale_ = 1;
     bool mono_ = false, calm_ = false, relief_ = true;
     int edge() const;                              // pixels of light and shade round a block, 0 when flat or tiny
-    int slab() const;                              // pixels of side showing under a whole totem
+    int slab(double stood = 1) const;              // pixels of side showing under a whole totem
+    bool rising() const;                           // some totem is on its way up or down
+    void paintLand(QPainter &) const;
+    void paintPlinth(QPainter &, const QRectF &totem, double stood) const;
+    QHash<NodeId, double> stood_;
     mutable QHash<NodeId, RootLayout> layouts_;
     Document shown_;                               // the draft the layouts were built from
     QHash<NodeId, Diagnostic> problems_;           // static, by node

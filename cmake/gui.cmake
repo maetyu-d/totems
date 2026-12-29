@@ -40,7 +40,7 @@ add_custom_target(stage_resources ALL
 add_dependencies(stage_resources Totems)
 
 add_executable(make_examples EXCLUDE_FROM_ALL src/ui/make_examples.cpp)
-target_link_libraries(make_examples PRIVATE totems_core)
+target_link_libraries(make_examples PRIVATE totems_ui)
 
 # A copy of the application that carries its own Qt, signed for this machine only.
 if(APPLE)

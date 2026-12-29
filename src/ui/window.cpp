@@ -394,6 +394,7 @@ void Window::buildMenus() {
     connect(e, &QMenu::aboutToShow, this, [=, this] { allow->setChecked(perf.session.draft().allowEdits); freeze->setChecked(perf.session.frozen()); });
     e->addAction(QStringLiteral("Restore Playing Version"), this, [this] { perf.sync(); perf.session.restorePlaying(); });
     e->addSeparator();
+    e->addAction(QStringLiteral("Stand on Level Ground"), this, act("stand"));
     e->addAction(QStringLiteral("Set Tempo"), QKeySequence(QStringLiteral("Ctrl+T")), this, [this] { setChromeVisible(true); bpm_->setFocus(); bpm_->selectAll(); });
 
     QMenu *v = menuBar()->addMenu(QStringLiteral("&View"));

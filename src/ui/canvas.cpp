@@ -20,6 +20,7 @@ static constexpr qint64 kStrikeNs = 180000000;             // how long a struck 
 static constexpr qint64 kSlideNs = 240000000;              // a dropped piece falling into place, and its neighbours with it
 static constexpr double kFall = 0.55;                      // the part of that before it lands
 static constexpr double kPart = 10, kHeld = 9;             // world pixels: room made at a drop, and height of a carried piece
+static constexpr double kPlinth = 14, kApron = 12;         // world pixels: how high, and how far past the totem
 static constexpr double kStepLift = 4, kMostLift = 11;     // world pixels
 
 Look lookFor(Tag tag, const QString &value, bool odd, bool mono) {
@@ -45,7 +46,7 @@ static QColor mix(const QColor &a, const QColor &b, int part) {
     const auto f = [part](int x, int y) { return (x * (255 - part) + y * part) / 255; };
     return QColor(f(a.red(), b.red()), f(a.green(), b.green()), f(a.blue(), b.blue()));
 }
-static Look dimmed(const Look &k) { return {mix(k.fill, kCanvas, 60), mix(k.text, kCanvas, 60)}; }
+static Look dimmed(const Look &k, bool lying) { const int by = lying ? 90 : 60; return {mix(k.fill, kCanvas, by), mix(k.text, kCanvas, by)}; }
 
 // The shape of one of the supplied sounds, for the free end of its Play header. Imported instruments have none.
 static QPolygonF waveOf(const QString &instrument) {
@@ -137,6 +138,8 @@ void Canvas::refresh() {
     shown_ = d;
     view.zOrder.removeIf([&](const NodeId &id) { return d.rootIndex(id) < 0; });
     for (const Root &r : d.roots) if (!view.zOrder.contains(r.id)) view.zOrder << r.id;
+    stood_.removeIf([&](auto it) { return !d.root(it.key()); });
+    for (const Root &r : d.roots) if (!stood_.contains(r.id)) stood_.insert(r.id, r.armed ? 1 : 0);   // only a change is seen to happen
     problems_.clear();
     bound_ = resolveBindings(d);
     for (const Root &r : d.roots) {
@@ -303,7 +306,7 @@ void Canvas::frame(bool everything) {
 
 QRectF Canvas::extent() const {
     QRectF r;
-    for (const Root &o : doc().roots) r |= layoutOf(o.id).bounds().translated(o.x, o.y).adjusted(-30, -20, 0, 0);
+    for (const Root &o : doc().roots) r |= layoutOf(o.id).bounds().translated(o.x, o.y).adjusted(-30, -20, 0, relief_ ? 24 : 0);
     return r;
 }
 
@@ -334,7 +337,113 @@ void Canvas::reveal(const NodeId &id) {     // only ever in response to the perf
 // ---- Drawing --------------------------------------------------------------------------------------------------
 
 int Canvas::edge() const { return relief_ && view.zoom >= 0.35 ? std::clamp(int(std::lround(2 * view.zoom)), 1, 5) : 0; }
-int Canvas::slab() const { return relief_ ? std::max(1, int(std::lround(7 * view.zoom))) : 0; }
+int Canvas::slab(double stood) const { return relief_ ? std::max(1, int(std::lround((1 + 6 * stood) * view.zoom))) : 0; }
+
+static void carve(QPainter &p, const QRect &r, int e, int foot, const QColor &fill);
+
+// ---- The land -------------------------------------------------------------------------------------------------
+
+double Canvas::stood(const NodeId &root) const {
+    const Root *r = doc().root(root);
+    const double rest = r && r->armed ? 1 : 0;
+    return relief_ && !calm_ ? stood_.value(root, rest) : rest;
+}
+
+bool Canvas::rising() const {
+    for (const Root &r : doc().roots) if (stood(r.id) != (r.armed ? 1.0 : 0.0)) return true;
+    return false;
+}
+
+std::vector<Canvas::Ground> Canvas::ground() const {
+    constexpr double far = 1e7;
+    std::vector<Ground> feet;
+    double lowest = 0;
+    bool any = false;
+    for (const Root &r : doc().roots) {
+        const auto moved = handled(r.id);
+        const QRectF b = (moved ? *moved : layoutOf(r.id)).bounds().translated(r.x, r.y);
+        if (r.armed) feet.push_back({b.left() - 3 * kApron, b.right() + 3 * kApron, b.bottom() + kPlinth});
+        lowest = any ? std::max(lowest, b.bottom()) : b.bottom();
+        any = true;
+    }
+    if (feet.empty()) return {{-far, far, (any ? lowest : toWorld(QPointF(0, height())).y() - 160) + 60}};
+    std::sort(feet.begin(), feet.end(), [](const Ground &a, const Ground &b) { return a.from < b.from; });
+    std::vector<Ground> out;
+    for (const Ground &f : feet) {
+        if (!out.empty() && f.from < out.back().to) {      // shoulder to shoulder: the land steps halfway, or goes under both
+            Ground &p = out.back();
+            if (f.to <= p.to || f.from <= p.from) { p.y = std::max(p.y, f.y); p.to = std::max(p.to, f.to); continue; }
+            const double mid = (p.to + f.from) / 2;
+            p.to = mid;
+            out.push_back({mid, f.to, f.y});
+        } else {
+            if (!out.empty()) out.push_back({out.back().to, f.from, std::max(out.back().y, f.y)});   // level with the lower
+            out.push_back(f);
+        }
+    }
+    out.insert(out.begin(), Ground{-far, out.front().from, out.front().y + 40});
+    out.push_back({out.back().to, far, out.back().y + 40});
+    return out;
+}
+
+// Flat colours only, and all of it darker than any block, so that the score stays the brightest thing on the canvas.
+void Canvas::paintLand(QPainter &p) const {
+    const QRect all = clip_.boundingRect();
+    const auto tone = [this](int r, int g, int b) { const int grey = qGray(r, g, b); return mono_ ? QColor(grey, grey, grey) : QColor(r, g, b); };
+    // Two ranges of mesas, flat on top with stepped shoulders. The further they are, the less they follow the view.
+    const auto range = [&](double follow, double base, double apart, double tall, quint32 seed, const QColor &face, const QColor &rim) {
+        const double x0 = view.panX * follow, foot = std::clamp(height() * base + view.panY * follow * 0.5, height() * (base - 0.2), height() * (base + 0.12));
+        p.fillRect(QRect(all.left(), int(foot), all.width(), std::max(0, height() - int(foot))), face);
+        p.fillRect(QRect(all.left(), int(foot), all.width(), 2), rim);
+        for (int i = int(std::floor((all.left() - x0) / apart)) - 1; i <= int(std::ceil((all.right() - x0) / apart)) + 1; ++i) {
+            quint32 h = quint32(i) * 2654435761u + seed;
+            h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+            const double rise = tall * (0.45 + 0.55 * (h % 97) / 96.0), half = apart * (0.2 + 0.16 * ((h >> 8) % 89) / 88.0), x = x0 + apart * (i + 0.5 + 0.3 * (((h >> 16) % 83) / 82.0 - 0.5));
+            for (int k = 0; k < 4; ++k) {                  // from the talus up to the cap
+                const double out = half * (1 + (3 - k) * (3 - k) * 0.11), up = rise * (k == 3 ? 1 : 0.16 + 0.2 * k);
+                const QRect step(int(x - out), int(foot - up), int(2 * out), int(up) + 1);
+                if (!step.intersects(all)) continue;
+                p.fillRect(step, face);
+                p.fillRect(QRect(step.x(), step.y(), step.width(), 2), rim);
+            }
+        }
+    };
+    range(0.12, 0.66, 460, 250, 77, tone(14, 17, 22), tone(24, 29, 37));
+    range(0.3, 0.86, 620, 200, 4242, tone(20, 20, 23), tone(34, 33, 36));
+    // The ground, in beds that grow darker with depth.
+    const QColor beds[] = {tone(46, 34, 25), tone(37, 27, 20), tone(29, 21, 16)};
+    const double deep[] = {0, 46, 150};
+    const QColor turf = tone(104, 78, 50), cliff = tone(20, 15, 12);
+    const int lip = std::max(2, int(std::lround(4 * view.zoom)));
+    const std::vector<Ground> land = ground();
+    for (size_t i = 0; i < land.size(); ++i) {
+        const Ground &g = land[i];
+        const int x = int(std::lround(std::clamp(g.from * view.zoom + view.panX, -10.0, width() + 10.0))), right = int(std::lround(std::clamp(g.to * view.zoom + view.panX, -10.0, width() + 10.0)));
+        if (right <= x || x > all.right() || right < all.left()) continue;
+        const auto at = [&](double down) { return int(std::lround(std::clamp((g.y + down) * view.zoom + view.panY, -10.0, height() + 10.0))); };
+        for (int k = 0; k < 3; ++k) {
+            const int top = at(deep[k]), end = k < 2 ? at(deep[k + 1]) : height();
+            if (end > top) p.fillRect(QRect(x, top, right - x, end - top), beds[k]);
+        }
+        const int top = at(0);
+        if (top > -10 && top < height()) p.fillRect(QRect(x, top, right - x, lip), turf);
+        if (i + 1 < land.size() && land[i + 1].y > g.y) {  // the face of the step down to the right, away from the light
+            const int foot = int(std::lround(std::clamp(land[i + 1].y * view.zoom + view.panY, -10.0, height() + 10.0)));
+            p.fillRect(QRect(right - lip, top + lip, lip, std::max(0, foot - top - lip)), cliff);
+        }
+    }
+}
+
+// Stone, a step wider than what stands on it. It comes up with the totem.
+void Canvas::paintPlinth(QPainter &p, const QRectF &totem, double stood) const {
+    if (!relief_ || stood <= 0) return;
+    const double out = kApron * stood, tall = kPlinth * stood;
+    const QColor stone = mono_ ? QColor(92, 92, 92) : QColor(96, 92, 86);
+    const QRect base = px(QRectF(totem.left() - out, totem.bottom() + kPlinth - tall, totem.width() + 2 * out, tall));
+    if (base.height() < 1) return;
+    p.fillRect(base, stone);
+    if (const int e = std::min(edge(), base.height() / 2); e > 0) carve(p, base, e, e, stone);
+}
 
 // The side of the slab a totem is cut from, down and to the right. A true shadow would be lost on a canvas this dark.
 static void paintSlab(QPainter &p, const QRect &r, int s, const QColor &fill) {
@@ -369,7 +478,7 @@ void Canvas::paintBoxes(QPainter &p, const Document &d, const RootLayout &l, QPo
     if (depth && to) {
         const Box &b = l.boxes[size_t(from)];
         const Look k = lookOf(b, d.at(b.id), mono_);
-        paintSlab(p, px(b.rect.translated(o)), depth, dim ? dimmed(k).fill : k.fill);
+        paintSlab(p, px(b.rect.translated(o)), depth, dim ? dimmed(k, relief_).fill : k.fill);
     }
     // Fills, outermost first.
     for (size_t i = size_t(from); i < to;) {
@@ -383,7 +492,7 @@ void Canvas::paintBoxes(QPainter &p, const Document &d, const RootLayout &l, QPo
         if (!drawn(row)) { i = size_t(b.end); continue; }
         ++i;
         const Node &n = d.at(b.id);
-        const Look k = dim ? dimmed(lookOf(b, n, mono_)) : lookOf(b, n, mono_);
+        const Look k = dim ? dimmed(lookOf(b, n, mono_), relief_) : lookOf(b, n, mono_);
         if (n.tag == Tag::Declaration && b.parent >= 0 && l.boxes[size_t(b.parent)].style == Box::Row) continue;
         // Each pixel is filled about once: a block fills its own top row, left edge and foot, and each child the space to its right.
         if (up >= from) {
@@ -391,7 +500,7 @@ void Canvas::paintBoxes(QPainter &p, const Document &d, const RootLayout &l, QPo
             const int right = r.x() + r.width(), edge = px(q.rect.translated(o)).x() + px(q.rect.translated(o)).width();
             if (edge > right) {
                 const Look in = lookOf(q, d.at(q.id), mono_);
-                p.fillRect(QRect(right, r.y(), edge - right, r.height()), dim ? dimmed(in).fill : in.fill);
+                p.fillRect(QRect(right, r.y(), edge - right, r.height()), dim ? dimmed(in, relief_).fill : in.fill);
             }
         }
         if (b.level >= 0) {
@@ -444,7 +553,7 @@ void Canvas::paintBoxes(QPainter &p, const Document &d, const RootLayout &l, QPo
         ++i;
         if (b.style == Box::Group || (b.text.isEmpty() && !b.foldable) || !visible(b.header.united(b.gap))) continue;
         const Node &n = d.at(b.id);
-        const QColor c = dim ? dimmed(lookOf(b, n, mono_)).text : lookOf(b, n, mono_).text;
+        const QColor c = dim ? dimmed(lookOf(b, n, mono_), relief_).text : lookOf(b, n, mono_).text;
         p.setPen(c);
         for (const QGlyphRun &g : metrics_->glyphs(b.text)) p.drawGlyphRun(QPointF(b.textX, b.header.y() + metrics_->ascent), g);
         if (!b.gap.isNull()) for (const QGlyphRun &g : metrics_->glyphs(QStringLiteral("+ add"))) p.drawGlyphRun(QPointF(b.gap.x() + metrics_->pad, b.gap.y() + metrics_->ascent), g);
@@ -527,18 +636,22 @@ std::vector<Canvas::Lift> Canvas::liftsOf(const Root &r, const RootLayout &l) co
 
 void Canvas::paintRoot(QPainter &p, const Root &r, const RootLayout &l, bool loose) const {
     const QPointF o(r.x, r.y);
-    const QRectF extent = QRectF(px(l.bounds().translated(o).adjusted(-30, -26, 160, 10)));
+    const QRectF extent = QRectF(px(l.bounds().translated(o).adjusted(-30, -26, 160, 34)));
     if (!clip_.intersects(extent.toRect()) && !sliding(r.id)) return;
     const bool lifted = (mode_ == Mode::Drag || mode_ == Mode::Pickup) && !copy_;
     // What is not in play sits back, until it is the piece being worked on.
     const bool dim = !r.armed && doc().rootOf(selected_) != r.id && doc().rootOf(over_) != r.id;
     const int piece = sliding(r.id) && slid_ < kFall ? l.find(slide_.piece) : -1;
-    if (piece != 0) paintBoxes(p, doc(), l, o, 1, lifted ? carried_ : NodeId(), dim, 0, slab(), loose);
+    const double up = stood(r.id);
+    if (piece != 0) {
+        paintPlinth(p, l.bounds().translated(o), up);
+        paintBoxes(p, doc(), l, o, 1, lifted ? carried_ : NodeId(), dim, 0, slab(up), loose);
+    }
     if (piece >= 0) {                                      // still falling, towards the socket it will fill
         const Box &b = l.boxes[size_t(piece)];
         if (b.parent >= 0) p.fillRect(px(b.rect.translated(o)), mix(lookOf(l.boxes[size_t(b.parent)], doc().at(l.boxes[size_t(b.parent)].id), mono_).fill, Qt::black, 150));
         const double left = 1 - slid_ * slid_ / (kFall * kFall);
-        paintBoxes(p, doc(), l, o + slide_.from * left, 1, {}, dim, piece, int(std::lround(2 * kHeld * left * view.zoom)) + (piece ? 0 : slab()));
+        paintBoxes(p, doc(), l, o + slide_.from * left, 1, {}, dim, piece, int(std::lround(2 * kHeld * left * view.zoom)) + (piece ? 0 : slab(up)));
     }
     const std::vector<Lift> lifts = liftsOf(r, l);
     for (const Lift &f : lifts) {                          // out of its socket, and nearer
@@ -885,6 +998,7 @@ void Canvas::paintEvent(QPaintEvent *e) {
     QPainter p(this);
     clip_ = e->region();
     p.fillRect(e->rect(), kCanvas);
+    if (relief_) paintLand(p);
     for (const NodeId &id : std::as_const(view.zOrder))
         if (const Root *r = doc().root(id)) {
             if (const auto moved = handled(id)) paintRoot(p, *r, *moved, true);
@@ -978,7 +1092,7 @@ void Canvas::aim() {
         if (it == parts_.end()) parts_ << Part{r->id, drop_.place.parent, y, 0};
         else if (it != parts_.end() - 1) std::rotate(it, it + 1, parts_.end());
     }
-    const bool still = (!carrying || rise_ >= 1) && !slide_.at && (parts_.isEmpty() || (aimed_ && parts_.size() == 1 && parts_[0].open >= kPart));
+    const bool still = (!carrying || rise_ >= 1) && !slide_.at && !rising() && (parts_.isEmpty() || (aimed_ && parts_.size() == 1 && parts_[0].open >= kPart));
     if (!still && !hand_.isActive()) hand_.start(std::clamp(int(paintNs_ / 1000000), 8, 40));
 }
 
@@ -991,6 +1105,8 @@ void Canvas::handle() {
         if (std::abs((wanted ? kPart : 0) - x.open) < 0.5) x.open = wanted ? kPart : 0;
         if (!wanted && x.open == 0) parts_.removeAt(i);
     }
+    for (const Root &r : doc().roots)
+        if (auto it = stood_.find(r.id); it != stood_.end()) *it = r.armed ? std::min(1.0, *it + 0.14) : std::max(0.0, *it - 0.14);
     if (slide_.at) {
         slid_ = double(realTime().steadyNs() - slide_.at) / double(kSlideNs);
         if (slid_ >= 1) { slid_ = 1; slide_ = {}; }
@@ -1619,7 +1735,7 @@ void Canvas::keyPressEvent(QKeyEvent *e) {
     }
     if (mode_ != Mode::Idle) return;
     static const QHash<int, QString> keys = {
-        {Qt::Key_N, QStringLiteral("new")}, {Qt::Key_X, QStringLiteral("pickup")}, {Qt::Key_A, QStringLiteral("arm")}, {Qt::Key_C, QStringLiteral("collapse")},
+        {Qt::Key_N, QStringLiteral("new")}, {Qt::Key_X, QStringLiteral("pickup")}, {Qt::Key_A, QStringLiteral("arm")}, {Qt::Key_C, QStringLiteral("collapse")}, {Qt::Key_G, QStringLiteral("stand")},
         {Qt::Key_Delete, QStringLiteral("delete")}, {Qt::Key_Backspace, QStringLiteral("delete")}, {Qt::Key_F, QStringLiteral("frame")}, {Qt::Key_H, QStringLiteral("chrome")},
         {Qt::Key_M, QStringLiteral("menu")}, {Qt::Key_Menu, QStringLiteral("menu")}, {Qt::Key_Return, QStringLiteral("edit")}, {Qt::Key_Enter, QStringLiteral("edit")}};
     if (e->key() == Qt::Key_Tab) { cycleRoots(1); return; }
@@ -1805,6 +1921,27 @@ void Canvas::remove(const NodeId &id) {
     select(parent.isNull() ? NodeId() : i >= 0 && i < kids.size() ? kids[i] : doc().at(parent).tag == Tag::Bindings || doc().at(parent).tag == Tag::Params ? doc().parent(parent) : parent);
 }
 
+// Moves totems, so it is an edit like any other: one step to undo. Nothing is moved unless this is asked for.
+void Canvas::levelGround() {
+    struct Spot { NodeId id; QRectF at; bool armed; };
+    QList<Spot> all;
+    double level = -1e9;
+    for (const Root &r : doc().roots) {
+        all << Spot{r.id, layoutOf(r.id).bounds().translated(r.x, r.y), r.armed};
+        if (r.armed) level = std::max(level, all.last().at.bottom());
+    }
+    if (level < -1e8) { say(QStringLiteral("Arm a run first: only armed totems stand")); return; }
+    std::stable_sort(all.begin(), all.end(), [](const Spot &a, const Spot &b) { return a.at.x() < b.at.x(); });
+    // Standing in a row, with those lying down in another below. Each keeps its place across unless something is in the way.
+    double next[2] = {-1e9, -1e9};
+    for (Spot &s : all) {
+        s.at.moveLeft(std::max(s.at.x(), next[s.armed]));
+        if (s.armed) s.at.moveBottom(level); else s.at.moveTop(level + 90);
+        next[s.armed] = s.at.right() + 60;
+    }
+    if (run(QStringLiteral("stand on level ground"), [all](Document &d) { for (const Spot &s : all) if (const EditError e = setRootPosition(d, s.id, s.at.topLeft()); !e.isEmpty()) return e; return EditError(); })) frame(true);
+}
+
 void Canvas::toggleArm(const NodeId &root) {
     const Root *r = doc().root(root);
     if (!r) return;
@@ -1873,6 +2010,7 @@ QList<CanvasAction> Canvas::actions() {
     }
     add("frame", has ? QStringLiteral("Frame Selected") : QStringLiteral("Frame All"), "F", true, [this] { frame(false); });
     add("fit", QStringLiteral("Fit to Screen"), "0", true, [this] { frame(true); });
+    add("stand", QStringLiteral("Stand on Level Ground"), "G", std::any_of(doc().roots.begin(), doc().roots.end(), [](const Root &r) { return r.armed; }), [this] { levelGround(); });
     add("zoomin", QStringLiteral("Zoom In"), "=", true, [this] { zoomBy(1.2, QPointF(width() / 2.0, height() / 2.0)); });
     add("zoomout", QStringLiteral("Zoom Out"), "-", true, [this] { zoomBy(1 / 1.2, QPointF(width() / 2.0, height() / 2.0)); });
     add("undo", QStringLiteral("Undo ") + perf_->session.undoLabel(), "", perf_->session.canUndo(), [this] { perf_->sync(); perf_->session.undo(); });

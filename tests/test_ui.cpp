@@ -738,6 +738,49 @@ private Q_SLOTS:
         for (const Box &b : cells) if (b.id != low.id) QVERIFY(n.boxes[size_t(n.find(b.id))].level < 0.2);
         QCOMPARE(u.c->screenRect(low.id).topLeft(), where.topLeft());
     }
+    void armedTotemsStand() {
+        for (const char *name : {"1-first-gesture", "3-rotating-list", "4-acid"}) {      // the land comes up to every armed totem
+            Ui u(name);
+            const auto land = u.c->ground();
+            for (size_t i = 1; i < land.size(); ++i) QCOMPARE(land[i].from, land[i - 1].to);
+            for (const Root &r : u.doc().roots) if (r.armed) {
+                const QRectF b = u.c->layoutOf(r.id).bounds().translated(r.x, r.y);
+                const auto under = std::find_if(land.begin(), land.end(), [&](const Canvas::Ground &g) { return b.center().x() < g.to; });
+                QVERIFY(under->from <= b.left() && under->to >= b.right() && under->y > b.bottom() && under->y < b.bottom() + 20);
+            }
+        }
+        Ui u("1-first-gesture");
+        const NodeId second = u.doc().roots[1].id;
+        const QList<Root> before = u.doc().roots;
+        QCOMPARE(u.c->stood(second), 0.0);
+        u.c->select(second);
+        u.c->trigger("arm");
+        QVERIFY(u.doc().root(second)->armed);
+        QVERIFY(u.c->stood(second) < 1);                            // it gets up
+        QTRY_COMPARE_WITH_TIMEOUT(u.c->stood(second), 1.0, 2000);
+        for (qsizetype i = 0; i < before.size(); ++i) QCOMPARE(QPointF(u.doc().roots[i].x, u.doc().roots[i].y), QPointF(before[i].x, before[i].y));   // where it was
+        // Level ground is asked for, and is one step to undo.
+        const QList<Root> armed = u.doc().roots;
+        u.key(Qt::Key_G);
+        double foot = 0;
+        QList<QRectF> all;
+        for (const Root &r : u.doc().roots) {
+            const QRectF b = u.c->layoutOf(r.id).bounds().translated(r.x, r.y);
+            for (const QRectF &o : std::as_const(all)) QVERIFY(!o.intersects(b));
+            all << b;
+            if (r.armed && foot == 0) foot = b.bottom();
+            if (r.armed) QCOMPARE(b.bottom(), foot);
+        }
+        for (const Root &r : u.doc().roots) if (!r.armed) QVERIFY(r.y > foot);
+        u.c->trigger("undo");
+        QVERIFY(u.doc().roots == armed);
+        u.c->trigger("arm");
+        QVERIFY(u.c->stood(second) > 0);
+        QTRY_COMPARE_WITH_TIMEOUT(u.c->stood(second), 0.0, 2000);
+        u.c->setReducedMotion(true);
+        u.c->trigger("arm");
+        QCOMPARE(u.c->stood(second), 1.0);                          // at once
+    }
     void navigatorMovesTheView() {
         Ui u("4-acid");
         const Document before = u.doc();

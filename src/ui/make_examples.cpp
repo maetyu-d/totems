@@ -1,7 +1,9 @@
 // Writes the example projects. Run by hand after a change to the examples or the file format.
 #include "core/project.h"
 #include "core/scheme.h"
+#include "ui/layout.h"
 #include <QDir>
+#include <QGuiApplication>
 #include <QFile>
 #include <cstdio>
 using namespace totems;
@@ -37,6 +39,9 @@ static void write(const QDir &dir, const char *name, const Document &d, const Vi
 }
 
 int main(int argc, char **argv) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");                // only to measure text
+    QGuiApplication app(argc, argv);
+    QHashSeed::setDeterministicGlobalSeed();              // so that sets are written in the same order each time
     if (argc != 2) return 2;
     const QDir dir(QString::fromLocal8Bit(argv[1]));
     write(dir, "1-first-gesture.totems", build({
@@ -98,17 +103,14 @@ int main(int argc, char **argv) {
          " (play noise :freq (* 500 (pow 24 (/ rise 64))) :amp (* 0.25 (/ rise 64)) :dur 0.14 :pan (rand -0.6 0.6))))"
          " (when (or (= (mod clock 640) 384) (= (mod clock 640) 448)) (play hat :freq 5000 :amp 0.6 :dur 1.6 :pan 0.3) (play noise :freq 9000 :amp 0.25 :dur 2.2 :pan -0.3)))", 1980, 0, true},
         {"(run (when (zmod (+ clock 3) 8) (play noise :freq (rand 1500 6000) :amp 0.2 :dur 0.09 :pan (rand -0.8 0.8))))", 2310, 0},
-        {"(list 0 12 3 15 0 10 7 12)", 2310, 760}, {"(list 0 0 0 0 12 12 3 3)", 2440, 760},
-        {"(list 24 -1 22 -1 19 -1 22 -1 17 -1 19 -1 15 -1 12 -1)", 2570, 760}}, "totems example 4");
+        {"(list 0 12 3 15 0 10 7 12)", 2550, 0}, {"(list 0 0 0 0 12 12 3 3)", 2690, 0},
+        {"(list 24 -1 22 -1 19 -1 22 -1 17 -1 19 -1 15 -1 12 -1)", 2830, 0}}, "totems example 4");
 #undef SECTION
 #undef BAR
 #undef OPEN
     acid.bpm = 130;
-    // Open at a readable size with the sums folded away, so the lists that make the pattern are in sight.
+    // The sums are folded away, so the lists that make the pattern are in sight.
     ViewState look;
-    look.zoom = 0.75;
-    look.panX = 50;
-    look.panY = 40;
     for (auto it = acid.nodes.cbegin(); it != acid.nodes.cend(); ++it) {
         const Node &up = acid.at(acid.parent(it.key()));
         const bool sum = it->tag == Tag::Form && (it->value == u"*" || it->value == u"/" || it->value == u"+" || it->value == u"-");
@@ -116,5 +118,14 @@ int main(int argc, char **argv) {
         if (it->value == u"when" && it->tag == Tag::Form && up.value == u"when" && up.children.value(1) != it.key()) look.collapsed.insert(it.key());   // the echoes
         if (it->value == u"play" && it->tag == Tag::Form && up.children.size() == 4 && acid.at(up.children[1]).value == u"play" && up.children[1] != it.key()) look.collapsed.insert(it.key());   // the upper notes of the chord
     }
+    // All stand on one level, with the spares lying below it. Open at a readable size with the ground in view.
+    const Metrics m;
+    double level = 0;
+    const auto tall = [&](const Root &r) { return layoutRoot(acid, r.id, look.collapsed, m).bounds().height(); };
+    for (const Root &r : acid.roots) if (r.armed) level = std::max(level, tall(r));
+    for (Root &r : acid.roots) r.y = r.armed ? level - tall(r) : level + 90;
+    look.zoom = 0.7;
+    look.panX = 60;
+    look.panY = 610 - level * look.zoom;
     write(dir, "4-acid.totems", acid, look);
 }

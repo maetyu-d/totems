@@ -48,6 +48,12 @@ The controls at the bottom right zoom out and in, return to 100%, and **Fit** ev
 
 You can also drag empty canvas, scroll with two fingers, or pinch. A mouse wheel zooms.
 
+## The land
+
+An armed totem stands: it has a thick side and a stone plinth, and the ground rises to meet it wherever you put it. A parked one lies flat and dim, half in the earth if there is ground there. Arm or park it and it gets up or lies down, without changing its place. The map at the bottom right shows the same land, so what is playing makes the skyline.
+
+Press **G**, or choose **Edit, Stand on Level Ground**, to stand every armed totem on one line with the parked ones lying below. This moves them, and Undo puts them back.
+
 ## Moving blocks
 
 Pick a block up and it rises out of its socket. Where it can go in between two others, they part a little to show the place. Let go and it falls in, its new neighbours make room, and the gap it left closes. Aim by where the blocks rest: they part only in the drawing.
@@ -77,6 +83,7 @@ Press H to hide all of this along with the bars.
 | Delete | Click it, then **Delete** | Backspace |
 | Pan | Drag the canvas, two fingers, or drag in the small map | I J K L |
 | Zoom | Wheel, pinch, or the buttons at the bottom right | = and - |
+| Stand on level ground | Edit menu | G |
 | Fit everything | **Fit** | 0 |
 | Frame the selection | | F |
 | Every action | Right-click, or Actions | M |
@@ -94,14 +101,14 @@ Useful to know:
 
 ## The acid demo
 
-Open **File, Open Example, Acid**. Each part is its own totem, left to right: kick, clap, hats, 303, melody, chords with pads, and effects. Click the triangles to bring parts in and out while it plays.
+Open **File, Open Example, Acid**. Each part is its own totem, left to right: kick, clap, hats, 303, melody, chords with pads, and effects. It opens at their feet. Drag the canvas down, or drag in the map, to see the tops, where the lists that arrange the piece are. Click the triangles to bring parts in and out while it plays.
 
 Things to try, all while it runs:
 
-- Drop one of the spare lists on the far right onto the 303's **note** list.
+- Drop one of the spare lists lying on the far right onto the 303's **note** list.
 - Change numbers in the **push** list: 0 is a rest, 1 a note, 2 an accent.
 - Scrub `:res` on the 303, or change its `:glide` list, which sets where each note slides from, in semitones.
-- Arm the spare percussion below the kick.
+- Arm the spare percussion lying on the right. Press G to stand it with the others.
 
 The piece has ten sections of four bars, about 75 seconds in all, and then goes round again:
 
@@ -139,7 +146,7 @@ Projects end in `.totems`. Totems also keeps the last three automatic saves and 
 
 ## Seeing and hearing comfortably
 
-The View menu has text sizes up to 200%, Monochrome, Flat Blocks, which removes the carved edges, the sides of the totems and all their movement, and Reduced Motion, which keeps the blocks and step cells still and replaces flashes with a count. If flashes arrive before the sound, raise **Delay the flash by** in Sound Settings. The canvas is described to screen readers as a tree, with actions on every block.
+The View menu has text sizes up to 200%, Monochrome, Flat Blocks, which removes the land, the carved edges, the sides of the totems and all their movement, and Reduced Motion, which keeps the blocks and step cells still and replaces flashes with a count. If flashes arrive before the sound, raise **Delay the flash by** in Sound Settings. The canvas is described to screen readers as a tree, with actions on every block.
 
 ## When something is wrong
 
