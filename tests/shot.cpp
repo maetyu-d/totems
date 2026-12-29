@@ -41,7 +41,17 @@ int main(int argc, char **argv) {
         w.perf.setSimulate(true);
         if (qEnvironmentVariableIsSet("TOTEMS_LIVE")) w.perf.session.setFrozen(false);
         w.perf.play();
-        if (!QTest::qWaitFor([&] { return c->tick() >= std::max(8, qEnvironmentVariableIntValue("TOTEMS_SHOT_TICK")); }, 60000)) return 1;
+        qint64 told = 0;
+        double leap = 0;
+        QPointF last = c->sunAt(c->hour());
+        const bool trace = qEnvironmentVariableIsSet("TOTEMS_HOUR");
+        if (!QTest::qWaitFor([&] {
+            const QPointF sun = c->sunAt(c->hour());
+            leap = std::max(leap, QLineF(last, sun).length());
+            last = sun;
+            if (trace && c->tick() >= told) { std::printf("tick %lld hour %.3f drawn %.3f sun %.0f,%.0f most in a frame %.2f px\n", c->tick(), c->hour(), c->seenHour(), sun.x(), sun.y(), leap); told += 32; }
+            return c->tick() >= std::max(8, qEnvironmentVariableIntValue("TOTEMS_SHOT_TICK"));
+        }, 60000)) return 1;
     }
     QApplication::processEvents();
     if (qEnvironmentVariableIsSet("TOTEMS_HOUR")) std::printf("tick %lld hour %.2f\n", c->tick(), c->hour());

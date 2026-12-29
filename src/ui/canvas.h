@@ -67,6 +67,9 @@ public:
     static int kindOf(const QString &operation);   // which paint its panel has
     QColor panelOf(int kind, bool inner, bool dim) const;
     double seenHour() const { return seen_; }
+    static void sail(double &hour, double &pace, double goal, double beats);
+    QPointF sunAt(double hour) const;
+    QPointF moonAt(double hour) const;
     QColor faceOf(int material, int depth, bool dim) const;
     double hour() const { return hour_; }          // 0 dawn, 1 night
     double sounding(const NodeId &play) const;     // 0 shut, 1 wide open
@@ -226,7 +229,7 @@ private:
     int edge() const;                              // pixels of light and shade round a block, 0 when flat or tiny
     int slab(double stood = 1) const;              // pixels of side showing under a whole totem
     bool rising() const;                           // some totem is on its way up or down
-    struct Light { QColor top, low, far, near, turf, bed, tint; QPointF sun; double lean, reach, dark, night; };
+    struct Light { QColor top, low, far, near, turf, bed, tint; double lean, reach, dark, night; };
     Light light(double hour) const;
     void listen(const Report &);                   // the hour follows how loud it is
     void rest();
@@ -239,7 +242,9 @@ private:
     void paintCarved(QPainter &, const Document &, const RootLayout &, QPointF origin, double alpha, const NodeId &ghost, bool dim, int from, int depth) const;
     void paintSky(QPainter &, const Light &) const;
     void paintShadows(QPainter &, const Light &) const;
-    void paintBackdrop(QPainter &, const Light &) const;
+    void paintEarth(QPainter &, const Light &) const;
+    void paintHeavens(QPainter &) const;           // the sun and the moon
+    QRegion heavens() const;                       // where they are
     void paintScene(QPainter &);
     void paintMarks(QPainter &, const Root &, const RootLayout &, const std::vector<Lift> &) const;
     bool sounded_ = false;                            // drawing only what sounds, over that picture
@@ -255,7 +260,13 @@ private:
     mutable QHash<quint64, QBrush> grains_;
     struct Scene { QSize size; double dpr = 0, zoom = 0, x = 0, y = 0; bool calm = false, mono = false, hushed = false; NodeId chosen, over, lifted; bool operator==(const Scene &) const = default; };
     Scene scene_;
-    QPixmap backdrop_, still_, next_;              // sky and land; with totems; and the same in the coming light
+    QPixmap sky_, land_, still_;                   // the sky, all that stands before it, and both together
+    QPixmap nextSky_, nextLand_, next_;            // the same in the coming light
+    double goal_ = 0, pace_ = 0;                   // the hour the music asks for, and how fast hour_ is going there, a beat
+    qint64 sailedAt_ = 0, anewAt_ = 0;
+    bool layered_ = false;                         // sky_ and land_ are those of still_, which then has no sun in it
+    mutable QPixmap halo_;
+    mutable bool haloMono_ = false;
     double seen_ = 0, coming_ = 0;                 // the hours of still_ and next_
     int strip_ = -1;                               // of next_, to be drawn next
     QTimer dawn_;

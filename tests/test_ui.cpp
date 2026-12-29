@@ -747,14 +747,20 @@ private Q_SLOTS:
     }
     void lightFollowsTheMusic() {
         Ui u(nullptr);
-        u.load(docOf({"(run (play sine :amp 0.25 :dur 0.05) (play sine :amp 0.25 :dur 0.05) (play sine :amp 0.25 :dur 0.05) (play sine :amp 0.25 :dur 0.05))"}));
+        Document d = docOf({"(run (play sine :amp 0.25 :dur 0.05) (play sine :amp 0.25 :dur 0.05) (play sine :amp 0.25 :dur 0.05) (play sine :amp 0.25 :dur 0.05))"});
+        d.bpm = 300;
+        u.load(d);
         QCOMPARE(u.c->hour(), 0.0);
         u.w->perf.play();
-        QTRY_VERIFY_WITH_TIMEOUT(u.c->hour() > 0.2, 6000);
-        QTRY_VERIFY_WITH_TIMEOUT(u.c->seenHour() > 0.15, 3000);      // and the picture keeps up
+        // The sun is looked at as often as it is drawn: it never leaves its place by more than a hand's breadth of pixels.
+        QPointF last = u.c->sunAt(u.c->hour());
+        double leap = 0;
+        const auto watch = [&] { const QPointF now = u.c->sunAt(u.c->hour()); leap = std::max(leap, QLineF(last, now).length()); last = now; };
+        QTRY_VERIFY_WITH_TIMEOUT((QTest::qWait(8), watch(), u.c->hour() > 0.15), 9000);
+        QTRY_VERIFY_WITH_TIMEOUT(u.c->seenHour() > 0.13, 3000);      // and the picture keeps up
         u.w->perf.stop();
-        QTRY_VERIFY(u.w->perf.stopped());
-        QTRY_COMPARE(u.c->hour(), 0.0);
+        QTRY_VERIFY_WITH_TIMEOUT((QTest::qWait(8), watch(), u.c->hour() == 0.0), 15000);                      // back the way it came, not at once
+        QVERIFY2(leap > 0 && leap < 12, qPrintable(QString::number(leap)));
         QTRY_COMPARE(u.c->seenHour(), 0.0);
         // Made a strip at a time, the picture is the same as one made in one go.
         QTest::qWait(400);
@@ -768,6 +774,31 @@ private Q_SLOTS:
         QCOMPARE(u.c->hour(), 0.0);
         u.w->perf.stop();
         QTRY_VERIFY(u.w->perf.stopped());
+    }
+    void theSunKeepsTime() {
+        // The way is measured in beats: the same however many frames it is drawn in, and so twice as fast at twice the tempo.
+        const auto after = [](double beats, double step) { double h = 0, pace = 0; for (int i = 0; i < int(std::lround(beats / step)); ++i) Canvas::sail(h, pace, 0.8, step); return h; };
+        QVERIFY(std::abs(after(20, 0.04) - after(20, 0.5)) < 0.002);
+        QVERIFY(after(4, 0.05) < 0.05 && after(200, 0.05) == 0.8);
+        // Slow, never backwards, never past its goal, and with no jerk when the goal changes.
+        double h = 0, pace = 0, before = 0;
+        for (int i = 0; i < 6000; ++i) {
+            const double was = h, goal = i < 3000 ? 0.9 : 0.4;
+            Canvas::sail(h, pace, goal, 0.035);
+            QVERIFY(std::abs(h - was) <= 0.012 * 0.035 + 1e-6);
+            QVERIFY(i < 3000 ? h >= was && h <= 0.9 + 1e-9 : h >= 0.4 - 0.002);
+            QVERIFY(std::abs((h - was) - before) < 5e-5);
+            before = h - was;
+        }
+        QCOMPARE(h, 0.4);
+        // The arc has no corner in it.
+        Ui u(nullptr);
+        QPointF turn = u.c->sunAt(0.001) - u.c->sunAt(0);
+        for (int i = 1; i < 999; ++i) {
+            const QPointF next = u.c->sunAt((i + 1) / 1000.0) - u.c->sunAt(i / 1000.0);
+            QVERIFY2(QLineF(turn, next).length() < 0.12, qPrintable(QString::number(i)));
+            turn = next;
+        }
     }
     void loudNotesPushFurther() {
         Ui u("1-first-gesture");

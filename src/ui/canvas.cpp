@@ -73,6 +73,7 @@ Canvas::Canvas(Performance *p, QWidget *parent) : QWidget(parent), perf_(p), met
     setAccessibleName(QStringLiteral("Totems canvas"));
     setMinimumSize(320, 240);
     dawn_.setInterval(16);
+    dawn_.setTimerType(Qt::PreciseTimer);
     connect(&dawn_, &QTimer::timeout, this, &Canvas::dawnStep);
     chooser_ = new Chooser(this);
     nav_ = new Navigator(this);
@@ -197,6 +198,7 @@ void Canvas::projectLoaded(const ViewState &v, bool fit) {
     shown_ = {};                                           // another project: nothing in it has been moved or worked on yet
     wornAt_.clear();
     rest();
+    hour_ = seen_ = pace_ = 0;                             // another piece begins at dawn
     selected_ = {};
     refresh();
     if (fit) frame(true);
@@ -1216,7 +1218,7 @@ void Canvas::paintEvent(QPaintEvent *e) {
     const qint64 t = realTime().steadyNs();
     QPainter p(this);
     clip_ = e->region();
-    p.fillRect(e->rect(), kCanvas);
+    if (!carved()) p.fillRect(e->rect(), kCanvas);
     if (carved()) paintScene(p);
     else if (relief_) paintLand(p);
     if (!carved()) for (const NodeId &id : std::as_const(view.zOrder))

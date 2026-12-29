@@ -89,12 +89,12 @@ void Canvas::remember(const Document &was, const Document &d) {
 
 // One light for everything: dawn while the music is quiet, day as it fills out, dusk, and night when it is loudest.
 Canvas::Light Canvas::light(double hour) const {
-    struct Hour { double at; QColor top, low, far, near, turf, bed, tint; double x, y, lean, reach, dark; };
+    struct Hour { double at; QColor top, low, far, near, turf, bed, tint; double lean, reach, dark; };
     static const Hour hours[] = {
-        {0.00, {44, 48, 78}, {196, 124, 98}, {104, 80, 94}, {70, 58, 70}, {146, 114, 78}, {92, 66, 50}, {255, 226, 206}, 0.13, 0.56, 1.15, 0.34, 0.42},
-        {0.35, {58, 98, 134}, {126, 156, 168}, {88, 116, 132}, {66, 88, 92}, {126, 134, 82}, {100, 76, 54}, {255, 252, 244}, 0.36, 0.12, 0.25, 0.2, 0.36},
-        {0.70, {60, 44, 84}, {198, 92, 62}, {98, 56, 76}, {64, 40, 54}, {128, 84, 58}, {82, 52, 42}, {250, 204, 180}, 0.86, 0.55, -1.15, 0.34, 0.45},
-        {1.00, {8, 10, 24}, {24, 32, 58}, {16, 21, 38}, {11, 14, 25}, {46, 54, 62}, {32, 30, 36}, {168, 180, 222}, 0.96, 0.8, -0.5, 0.26, 0.5},
+        {0.00, {44, 48, 78}, {196, 124, 98}, {104, 80, 94}, {70, 58, 70}, {146, 114, 78}, {92, 66, 50}, {255, 226, 206}, 1.15, 0.34, 0.42},
+        {0.35, {58, 98, 134}, {126, 156, 168}, {88, 116, 132}, {66, 88, 92}, {126, 134, 82}, {100, 76, 54}, {255, 252, 244}, 0.25, 0.2, 0.36},
+        {0.70, {60, 44, 84}, {198, 92, 62}, {98, 56, 76}, {64, 40, 54}, {128, 84, 58}, {82, 52, 42}, {250, 204, 180}, -1.15, 0.34, 0.45},
+        {1.00, {8, 10, 24}, {24, 32, 58}, {16, 21, 38}, {11, 14, 25}, {46, 54, 62}, {32, 30, 36}, {168, 180, 222}, -0.5, 0.26, 0.5},
     };
     const double h = std::clamp(calm_ ? 0.3 : hour, 0.0, 1.0);
     int i = 0;
@@ -104,7 +104,7 @@ Canvas::Light Canvas::light(double hour) const {
     const auto c = [&](const QColor &x, const QColor &y) { const QColor m = mix(x, y, int(255 * t)); const int g = qGray(m.rgb()); return mono_ ? QColor(g, g, g) : m; };
     const auto n = [&](double x, double y) { return x + (y - x) * t; };
     return {c(a.top, b.top), c(a.low, b.low), c(a.far, b.far), c(a.near, b.near), c(a.turf, b.turf), c(a.bed, b.bed), c(a.tint, b.tint),
-            QPointF(n(a.x, b.x), n(a.y, b.y)), n(a.lean, b.lean), n(a.reach, b.reach), n(a.dark, b.dark), std::clamp((h - 0.72) / 0.28, 0.0, 1.0)};
+            n(a.lean, b.lean), n(a.reach, b.reach), n(a.dark, b.dark), std::clamp((h - 0.72) / 0.28, 0.0, 1.0)};
 }
 
 void Canvas::listen(const Report &r) {
@@ -112,43 +112,80 @@ void Canvas::listen(const Report &r) {
     if (r.tick % quint64(std::max(1, doc().tpb))) return;
     loud_ += (beatLoud_ - loud_) * 0.22;                   // a bar or so to come round
     beatLoud_ = 0;
-    const double hour = std::round(std::clamp(std::log2(1 + loud_) / std::log2(1 + kNight), 0.0, 1.0) * 40) / 40;
-    if (hour == hour_ || calm_) return;
-    hour_ += std::clamp(hour - hour_, -0.05, 0.05);
+    const double hour = std::clamp(std::log2(1 + loud_) / std::log2(1 + kNight), 0.0, 1.0);
+    if (std::abs(hour - goal_) < 0.04) return;             // not for every small change
+    goal_ = hour;
     dawn();
 }
 
 void Canvas::rest() {
-    loud_ = beatLoud_ = 0;
-    if (hour_ == 0) return;
-    hour_ = 0;
+    loud_ = beatLoud_ = goal_ = 0;
     dawn();
+}
+
+// Towards the goal at a pace set in beats, so it goes with the tempo: slow to start, slow to stop, and never a jump.
+void Canvas::sail(double &hour, double &pace, double goal, double beats) {
+    constexpr double most = 0.012, far = 6, turn = 1.5;    // of the way from dawn to night in a beat, and beats to settle and to turn
+    for (; beats > 0; beats -= 0.05) {
+        const double b = std::min(beats, 0.05);
+        pace += (std::clamp((goal - hour) / far, -most, most) - pace) * (1 - std::exp(-b / turn));
+        hour += pace * b;
+    }
+    if (std::abs(goal - hour) < 0.00003 && std::abs(pace) < 0.00003) { hour = goal; pace = 0; }
+    hour = std::clamp(hour, 0.0, 1.0);
 }
 
 // Drawing the whole scene in a new light takes longer than a frame, and would hold up the notes. So it is made ready a strip
 // at a time, between frames, and shown when it is done.
 void Canvas::dawn() {
-    if (carved() && !calm_ && !dawn_.isActive() && seen_ != hour_) dawn_.start();
+    if (!carved() || calm_ || dawn_.isActive() || (hour_ == goal_ && seen_ == hour_)) return;
+    sailedAt_ = realTime().steadyNs();
+    dawn_.start();
 }
 
 void Canvas::dawnStep() {
-    if (!carved() || calm_ || seen_ == hour_ || !isVisible()) { dawn_.stop(); strip_ = -1; return; }
+    if (!carved() || calm_ || (hour_ == goal_ && pace_ == 0 && seen_ == hour_)) { dawn_.stop(); strip_ = -1; return; }
+    // The sun and the moon move in every frame, by the tempo of this very tick, or by the project's when nothing plays.
+    const qint64 t = realTime().steadyNs();
+    const double beat = tick_ >= 0 && tickNs_ > 0 ? tickNs_ * std::max(1, doc().tpb) : 60e9 / std::max(1, doc().bpm);
+    const QRegion was = heavens();
+    sail(hour_, pace_, goal_, std::min(double(t - sailedAt_), 3e7) / beat);     // after a late frame it goes on from where it was, and does not leap to catch up
+    sailedAt_ = t;
+    if (!isVisible()) return;
+    if (!layered_ && !stale_) {
+        if (t - anewAt_ < 80000000) return;
+        anewAt_ = 0;
+        stale_ = true;
+    }
+    update(was + heavens());
     if (stale_ || still_.isNull() || still_.size() != size() * devicePixelRatioF()) { strip_ = -1; update(); return; }         // the next paint draws it all anyway
-    constexpr int strips = 12;
-    if (strip_ < 0) { coming_ = hour_; next_ = QPixmap(still_.size()); next_.setDevicePixelRatio(devicePixelRatioF()); }
+    constexpr int strips = 10;
+    if (strip_ < 0) {
+        if (std::abs(seen_ - hour_) < 0.006 && hour_ != goal_) return;
+        if (seen_ == hour_) return;
+        coming_ = hour_;
+        for (QPixmap *m : {&nextSky_, &nextLand_, &next_}) if (m->size() != still_.size()) { *m = QPixmap(still_.size()); m->setDevicePixelRatio(devicePixelRatioF()); }
+        nextLand_.fill(Qt::transparent);
+    }
     const Light k = light(coming_), now = light(seen_);
     const QRegion before = clip_;
     tint_ = k.tint;
     lean_ = k.lean;
-    if (strip_ < 0) { clip_ = QRegion(rect()); QPainter q(&backdrop_); paintBackdrop(q, k); }
+    if (strip_ < 0) { QPainter q(&nextSky_); paintSky(q, k); }
     else {
         const int a = width() * strip_ / strips, b = width() * (strip_ + 1) / strips;
         const QRect part(a, 0, b - a, height());
         clip_ = QRegion(part);
+        {
+            QPainter q(&nextLand_);
+            q.setClipRect(part);
+            paintEarth(q, k);
+            paintResting(q);
+        }
         QPainter q(&next_);
         q.setClipRect(part);
-        q.drawPixmap(0, 0, backdrop_);
-        paintResting(q);
+        q.drawPixmap(0, 0, nextSky_);
+        q.drawPixmap(0, 0, nextLand_);
     }
     clip_ = before;
     tint_ = now.tint;
@@ -156,6 +193,8 @@ void Canvas::dawnStep() {
     if (++strip_ < strips) return;
     strip_ = -1;
     std::swap(still_, next_);
+    std::swap(sky_, nextSky_);
+    std::swap(land_, nextLand_);
     seen_ = coming_;
     update();
 }
@@ -580,28 +619,82 @@ void Canvas::paintSky(QPainter &p, const Light &k) const {
             const double s = 0.6 + (h >> 8) % 10 / 10.0;
             p.drawEllipse(QPointF((h >> 5) % 1999 / 1999.0 * width(), (h >> 13) % 997 / 997.0 * height() * 0.62), s, s);
         }
-        const QPointF moon(width() * 0.78, height() * (0.34 - 0.18 * k.night));
-        p.setBrush(QColor(226, 230, 240, int(235 * k.night)));
-        p.drawEllipse(moon, 17, 17);
-        p.setBrush(QColor(k.top.red(), k.top.green(), k.top.blue(), int(235 * k.night)));
-        p.drawEllipse(moon + QPointF(8, -5), 15, 15);
-    }
-    const QPointF sun(width() * k.sun.x(), height() * k.sun.y());
-    const double shine = 1 - k.night;
-    if (shine > 0) {
-        QRadialGradient halo(sun, 150);
-        halo.setColorAt(0, mono_ ? QColor(228, 228, 228, int(110 * shine)) : QColor(255, 226, 170, int(110 * shine)));
-        halo.setColorAt(1, mono_ ? QColor(228, 228, 228, 0) : QColor(255, 210, 150, 0));
-        p.setBrush(halo);
-        p.drawEllipse(sun, 150, 150);
-        p.setBrush(mono_ ? QColor(240, 240, 240, int(255 * shine)) : QColor(255, 232, 182, int(255 * shine)));
-        p.drawEllipse(sun, 24, 24);
     }
     p.setBrush(Qt::NoBrush);
     p.setRenderHint(QPainter::Antialiasing, false);
 }
 
 // Each totem's outline laid over the ground, away from the light. All in one path, so that shadows that meet do not darken twice.
+static double nightAt(double hour) { return std::clamp((hour - 0.72) / 0.28, 0.0, 1.0); }
+
+// One smooth arc over the day, and down behind the mesas.
+QPointF Canvas::sunAt(double hour) const {
+    static const double at[] = {0, 0.35, 0.7, 1}, xs[] = {0.13, 0.42, 0.76, 0.96}, ys[] = {0.56, 0.13, 0.42, 0.8};
+    const double h = std::clamp(hour, 0.0, 1.0);
+    int i = 0;
+    while (i < 2 && h > at[i + 1]) ++i;
+    const auto along = [&](const double *v) {
+        const auto slope = [&](int n) { const int a = std::max(0, n - 1), b = std::min(3, n + 1); return (v[b] - v[a]) / (at[b] - at[a]); };
+        const double w = at[i + 1] - at[i], t = (h - at[i]) / w, u = t * t, s = u * t;
+        return (2 * s - 3 * u + 1) * v[i] + (s - 2 * u + t) * w * slope(i) + (3 * u - 2 * s) * v[i + 1] + (s - u) * w * slope(i + 1);
+    };
+    return {width() * along(xs), height() * along(ys)};
+}
+
+// It comes up where the sun did.
+QPointF Canvas::moonAt(double hour) const {
+    const double n = nightAt(hour);
+    return {width() * (0.12 + 0.16 * n), height() * (0.72 - 0.54 * std::sin(n * M_PI / 2))};
+}
+
+static constexpr double kHalo = 150, kMoon = 17;
+
+QRegion Canvas::heavens() const {
+    const double h = calm_ ? 0.3 : hour_;
+    const auto round = [](const QPointF &c, double r) { return QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r).toAlignedRect().adjusted(-1, -1, 1, 1); };
+    QRegion out;
+    if (nightAt(h) < 1) out += round(sunAt(h), kHalo);
+    if (nightAt(h) > 0) out += round(moonAt(h), kMoon);
+    return out & rect();
+}
+
+void Canvas::paintHeavens(QPainter &p) const {
+    const double h = calm_ ? 0.3 : hour_, night = nightAt(h), shine = 1 - night;
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    if (shine > 0) {
+        const QPointF sun = sunAt(h);
+        // The glow is kept as a picture, for working it out in every frame costs more than all the rest. It has no edge, so whole pixels will do.
+        const double s = devicePixelRatioF();
+        if (const int side = int(2 * kHalo * s); halo_.width() != side || haloMono_ != mono_) {
+            halo_ = QPixmap(side, side);
+            halo_.setDevicePixelRatio(s);
+            halo_.fill(Qt::transparent);
+            haloMono_ = mono_;
+            QRadialGradient glow(QPointF(kHalo, kHalo), kHalo);
+            glow.setColorAt(0, mono_ ? QColor(228, 228, 228, 110) : QColor(255, 226, 170, 110));
+            glow.setColorAt(1, mono_ ? QColor(228, 228, 228, 0) : QColor(255, 210, 150, 0));
+            QPainter q(&halo_);
+            q.fillRect(QRectF(0, 0, 2 * kHalo, 2 * kHalo), glow);
+        }
+        p.setOpacity(shine);
+        p.drawPixmap(QPointF(std::round((sun.x() - kHalo) * s) / s, std::round((sun.y() - kHalo) * s) / s), halo_);
+        p.setOpacity(1);
+        p.setBrush(mono_ ? QColor(240, 240, 240, int(255 * shine)) : QColor(255, 232, 182, int(255 * shine)));
+        p.drawEllipse(sun, 24, 24);
+    }
+    if (night > 0) {
+        const QPointF moon = moonAt(h);
+        QPainterPath disc, bite;
+        disc.addEllipse(moon, kMoon, kMoon);
+        bite.addEllipse(moon + QPointF(8, -5), 15, 15);
+        p.setBrush(mono_ ? QColor(230, 230, 230, int(235 * std::min(1.0, night * 3))) : QColor(226, 230, 240, int(235 * std::min(1.0, night * 3))));
+        p.drawPath(disc - bite);
+    }
+    p.setBrush(Qt::NoBrush);
+    p.setRenderHint(QPainter::Antialiasing, false);
+}
+
 void Canvas::paintShadows(QPainter &p, const Light &k) const {
     QPainterPath all;
     all.setFillRule(Qt::WindingFill);
@@ -629,9 +722,8 @@ void Canvas::paintShadows(QPainter &p, const Light &k) const {
     p.fillPath(all, mono_ ? QColor(5, 5, 5, int(255 * k.dark)) : QColor(4, 4, 14, int(255 * k.dark)));     // hard edges: smoothing them took a fifth of the time
 }
 
-// Sky, land and shadows.
-void Canvas::paintBackdrop(QPainter &p, const Light &k) const {
-    paintSky(p, k);
+// Land and shadows.
+void Canvas::paintEarth(QPainter &p, const Light &k) const {
     paintLand(p, &k);
     QRegion below;                                         // shadows lie on the ground, not on the sky
     for (const Ground &g : ground()) {
@@ -670,22 +762,39 @@ void Canvas::paintScene(QPainter &p) {
     tint_ = k.tint;
     lean_ = k.lean;
     if (anew) {
-        for (QPixmap *m : {&backdrop_, &still_}) {
+        // While the view is on the move, every frame is drawn in one go, sun and all. dawnStep() asks for the layers once it is still.
+        const qint64 t = realTime().steadyNs();
+        layered_ = t - anewAt_ > 150000000;
+        anewAt_ = t;
+        for (QPixmap *m : {&sky_, &land_, &still_}) {
             if (m->size() != size() * s) *m = QPixmap(size() * s);
             m->setDevicePixelRatio(s);
         }
         clip_ = QRegion(rect());
-        { QPainter q(&backdrop_); paintBackdrop(q, k); }
-        {
+        if (!layered_) { QPainter q(&still_); paintSky(q, k); paintHeavens(q); paintEarth(q, k); paintResting(q); }
+        else {
+            land_.fill(Qt::transparent);
+            { QPainter q(&sky_); paintSky(q, k); }
+            { QPainter q(&land_); paintEarth(q, k); paintResting(q); }
             QPainter q(&still_);
-            q.drawPixmap(0, 0, backdrop_);
-            paintResting(q);
+            q.drawPixmap(0, 0, sky_);
+            q.drawPixmap(0, 0, land_);
         }
         clip_ = all;
         scene_ = want;
         stale_ = moving;
     }
-    show(still_, all);
+    // The sun and the moon go between the sky and the land, so only there is the picture put together anew.
+    const QRegion open = layered_ ? heavens() & all : QRegion();
+    show(still_, all - open);
+    if (!open.isEmpty()) {
+        show(sky_, open);
+        p.save();
+        p.setClipRegion(open, Qt::IntersectClip);
+        paintHeavens(p);
+        p.restore();
+        show(land_, open);
+    }
     // Whatever is sounding or being read, over its own bed.
     if ((tick_ >= 0 || !strikes_.isEmpty()) && !calm_ && !moving) {
         sounded_ = true;
