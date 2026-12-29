@@ -1,0 +1,223 @@
+# Playing Totems
+
+Totems is an instrument you play by moving coloured blocks. Each block encloses the blocks it uses. Move one while the music runs and you hear the result on the next tick.
+
+![The first project](img/first-gesture.png)
+
+## The first minute
+
+1. Open Totems. An example is on the canvas and nothing is sounding. The top bar shows `● scsynth 48 kHz` when sound is ready.
+2. Press **Space**. The left totem plays a pulse every 4 ticks. The triangle beside it means it is armed; an open square means parked, so silent.
+3. Drag the inner **play** block, by its top row, onto the second **when** in the same totem. The pulse now comes every 3 ticks, with the same pitch and tone.
+4. Undo with **Cmd+Z** (Ctrl+Z elsewhere). The first rhythm returns.
+5. Press **Space** to stop.
+
+**Panic** is Escape twice, or the red button. It silences everything and ends the sound server. The next Run starts a fresh one.
+
+## Reading a totem
+
+`run` holds what happens on each tick. `when` runs its contents if its first block is true. `zmod clock 4` is true on every fourth tick. `play` makes one note: the instrument first, then its controls.
+
+| Colour | Meaning |
+|---|---|
+| Orange and brown | An operation. The two alternate with depth |
+| Yellow | An instrument, or a control such as `:freq` |
+| Red | A whole number |
+| Blue | A decimal |
+| Purple | A name, such as `clock` |
+| Dashed outline | An empty place that wants something |
+
+The bottom line names the selected block, and shows its current value or what is wrong with it. With nothing selected, it says what the block under the pointer does and what you can do with it.
+
+Blocks also show how they behave:
+
+| You see | It means |
+|---|---|
+| A number partly filled, with a white bar at its foot | Where the value sits in its control's range. In a list, its size compared with the other items |
+| Small cells at the foot of `zmod`, `mod`, `cycle` or `at` | One cell for each step. The present step is lit while playing. In `zmod` the tall first cell is the tick that counts |
+| A white edge on a list item | The item being read on this tick |
+| A wave on `play` | The shape of the supplied sound, such as sine, pulse or kick |
+| A dimmer totem | It is parked, or a spare piece |
+| Dashed rings round names | A name, and every place that uses it |
+
+## Moving around
+
+The controls at the bottom right zoom out and in, return to 100%, and **Fit** everything on screen. When part of the score is out of view, a small map appears above them: drag in it to move, or click where you want to be.
+
+You can also drag empty canvas, scroll with two fingers, or pinch. A mouse wheel zooms.
+
+## Finding what you can do
+
+- **Rest the pointer** on a block. It gets an outline, and the pointer changes: a hand to pick it up, a finger to press, arrows to change a number.
+- **Click a block**, and buttons appear beside its totem with their keys. They stay away if they would cover another totem; the **Actions** button always has the full list.
+- **Click `+ add`**, or any empty place, to choose what goes there.
+- **Drag a block**, and places in view that can take it light up. A label says what will happen if you let go, or why it does not fit.
+- **The top bar** has **+ Add**, undo and redo.
+
+Press H to hide all of this along with the bars.
+
+## Editing
+
+| To | With the mouse | With the keyboard |
+|---|---|---|
+| Select | Click | Arrows; Tab for the next totem |
+| Add | Click `+ add` or an empty place, or double-click the canvas | N |
+| Change a value | Double-click, or drag its right edge | Enter; Alt+Up and Alt+Down step |
+| Move | Drag its top row | X, arrows, Enter. Tab offers Before, After, Replace, Wrap and Canvas |
+| Copy | Alt-drag | D |
+| Take out | Drop on empty canvas | Shift+D |
+| Arm or park | Click the mark | A |
+| Fold | Click the small triangle | C |
+| Delete | Click it, then **Delete** | Backspace |
+| Pan | Drag the canvas, two fingers, or drag in the small map | I J K L |
+| Zoom | Wheel, pinch, or the buttons at the bottom right | = and - |
+| Fit everything | **Fit** | 0 |
+| Frame the selection | | F |
+| Every action | Right-click, or Actions | M |
+| Hide the bars and hints | | H |
+
+Anything a drag can do can be done with single clicks: choose **Pick Up** from the menu, then click the destination.
+
+Useful to know:
+
+- Dropping onto an occupied place replaces it. The old piece is parked beside the totem, never thrown away.
+- If a totem becomes incomplete, it goes on playing its last complete version and shows **Playing Previous Version**. Finish it, or choose **Restore Playing Version**.
+- Parking always silences a totem, complete or not.
+- If a move would make a name refer to something else, Totems asks first.
+- Tempo can change while playing. Ticks per beat cannot.
+
+## The acid demo
+
+Open **File, Open Example, Acid**. Each part is its own totem, left to right: kick, clap, hats, 303, melody, chords with pads, and effects. Click the triangles to bring parts in and out while it plays.
+
+Things to try, all while it runs:
+
+- Drop one of the spare lists on the far right onto the 303's **note** list.
+- Change numbers in the **push** list: 0 is a rest, 1 a note, 2 an accent.
+- Scrub `:res` on the 303, or change its `:glide` list, which sets where each note slides from, in semitones.
+- Arm the spare percussion below the kick.
+
+The piece has ten sections of four bars, about 75 seconds in all, and then goes round again:
+
+| Section | What you hear |
+|---|---|
+| Alone | The melody by itself at half speed, in soft tones with echoes |
+| Drift | Pads swell under it and the 303 creeps in, very dark |
+| Kick | A restrained kick, hats and 303 |
+| Groove | Clap, open hats and chord stabs |
+| Breakdown | No drums: the melody returns over pads and chords |
+| Build | The 303's filter opens, with a rising hiss and a clap roll that doubles twice. Then one beat of silence |
+| Drop | A crash and a deep kick, then everything at full strength with a bright 303 |
+| Full drop | A second crash, and the melody joins as a lead |
+| Strip down | Kick, 303 and hats |
+| Outro | The melody and pads return over a soft kick |
+
+Each part starts with a list holding one number for each section, and the present one has a white edge. 0 leaves the part out, and a bigger number is louder, so these lists are the arrangement. The 303 also has **filter**, how bright each section starts, and **climb**, how far it opens by the end. Its **duck** list dips it on each beat to make room for the kick.
+
+Notes count in semitones above A; -1 in the melody is a rest. The sums are folded, so click a small triangle to see one.
+
+The sounds are `acid`, `kick`, `clap`, `hat` and `pad`, and you can use them anywhere. The echoes and the upper notes of chords are folded too.
+
+## Totems that change themselves
+
+Open **File, Open Example, Rotating list**. Its `rotate` moves the first item of a list to the end while you watch. Such edits need permission, and start off frozen when a project opens.
+
+- The bar button reads **Edits off**, **Edits live** or **Edits frozen**. Click it to go live, and again to freeze.
+- Freezing keeps the present order. Undo returns the order from before the changes, as one step.
+- Your own edit always wins over an automatic one.
+- For `rotate` and `swap`, choose **Pick a target…** in the empty place, then click the list or number in the same `run`.
+
+## Files
+
+Projects end in `.totems`. Totems also keeps the last three automatic saves and offers the newest after a crash. A recovered project opens stopped.
+
+## Seeing and hearing comfortably
+
+The View menu has text sizes up to 200%, Monochrome, and Reduced Motion, which replaces flashes with a count and keeps the step cells still. If flashes arrive before the sound, raise **Delay the flash by** in Sound Settings. The canvas is described to screen readers as a tree, with actions on every block.
+
+## When something is wrong
+
+| You see | Do this |
+|---|---|
+| `Simulation, silent` | Click it and choose **Use Sound**. If scsynth was not found, install SuperCollider, or choose scsynth in Sound Settings |
+| `▲ Sound fault` | Click it to read why, then **Retry**. **Server Log…** has the detail. Your totems are safe |
+| Ready but silent | Check that a totem is armed and the system output is the one you expect. scsynth uses the default output unless you name another in Sound Settings |
+| The wrong device, or it was unplugged | Type the device's exact name in Sound Settings, or leave it empty for the default. Then **Restart Sound Server** |
+| `tick(s) were too late and were skipped` | The computer was busy. Raise **Lookahead** in Sound Settings while stopped |
+| `Parked until repaired` | A piece is missing or an instrument is not installed. Repair it, then arm the totem |
+| `Edits off` and rotate has a slash | Click **Edits off** to allow it |
+
+## Every operation
+
+The chooser (N) lists these with your instruments. Type to search.
+
+**Structure**
+
+| Block | What it does |
+|---|---|
+| `run` | Evaluated once every tick while armed |
+| `when` | Do the body only when the test is true |
+| `if` | Choose one of two branches |
+| `do` | Several expressions in order |
+| `let` | Name a value for use inside |
+
+**Functions**
+
+| Block | What it does |
+|---|---|
+| `lambda` | A function with named inputs |
+| `call` | Use a function |
+
+**Arithmetic**
+
+| Block | What it does |
+|---|---|
+| `+` | Add |
+| `*` | Multiply |
+| `-` | Subtract |
+| `/` | Divide |
+| `pow` | Raise a to the power b |
+| `rand` | A repeatable random number between two bounds |
+
+**Rhythm**
+
+| Block | What it does |
+|---|---|
+| `mod` | Remainder: counts 0 to m-1 |
+| `zmod` | True every m-th tick |
+
+**Logic**
+
+| Block | What it does |
+|---|---|
+| `=` | Are two numbers equal |
+| `<` | Is a less than b |
+| `>` | Is a greater than b |
+| `and` | Both are true |
+| `or` | Either is true |
+| `not` | Opposite of a test |
+
+**Lists**
+
+| Block | What it does |
+|---|---|
+| `list` | An ordered list of values |
+| `len` | How many items |
+| `at` | Item i, wrapping around |
+| `cycle` | Step through a list, one item per tick |
+| `map` | Apply a function to every item |
+
+**Sound**
+
+| Block | What it does |
+|---|---|
+| `play` | Play one note at this tick |
+
+**Edits**
+
+| Block | What it does |
+|---|---|
+| `rotate` | Rotate a list in this Run by k places |
+| `swap` | Exchange two numbers in this Run |
+
+`clock` is the number of the current tick, starting at 0. `true` and `false` are also available.

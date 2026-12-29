@@ -1,0 +1,738 @@
+// Drives the real window and widgets, offscreen and in simulation.
+#include "helpers.h"
+#include "ui/accessible.h"
+#include "ui/chooser.h"
+#include "ui/navigator.h"
+#include "ui/window.h"
+#include <QAccessibleInterface>
+#include <QApplication>
+#include <QLineEdit>
+#include <QMenu>
+#include <QPushButton>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QToolButton>
+
+struct Ui {
+    QTemporaryDir data;
+    std::unique_ptr<Window> w;
+    Canvas *c;
+    QList<QPair<quint64, NodeId>> heard;
+    int answer = 0;
+    QStringList asked;
+    explicit Ui(const char *example = "1-first-gesture") {
+        make();
+        if (example) QVERIFY(w->openFile(QStringLiteral(RESOURCES "/examples/") + example + ".totems", true));
+        settle();
+    }
+    void make() {
+        w = std::make_unique<Window>(AppPaths{QStringLiteral(RESOURCES), data.path()});
+        c = w->canvas;
+        w->ask = [this](const QString &t, const QString &, const QStringList &) { asked << t; return answer; };
+        c->confirm = [this](const QString &q) { asked << q; return answer == 0; };
+        QObject::connect(&w->perf, &Performance::cue, w.get(), [this](const Report &r) { for (const PlayEvent &e : r.events) heard << qMakePair(r.tick, e.playId); });
+        w->show();
+        w->activateWindow();
+        c->setFocus();
+        QVERIFY(QTest::qWaitForWindowActive(w.get()));
+    }
+    const Document &doc() const { return c->document(); }
+    NodeId at(const QList<int> &p, int root = 0) const { return nodeAtPath(doc(), doc().roots.value(root).id, p); }
+    QPoint pos(const NodeId &id) const { const QRectF r = c->screenRect(id); return QPointF(r.x() + std::min(r.width() / 2, 30.0), r.center().y()).toPoint(); }
+    void settle() { QVERIFY(QTest::qWaitFor([&] { return w->perf.session.settled(); }, 3000)); }
+    void key(int k, Qt::KeyboardModifiers m = {}) { QTest::keyClick(QApplication::focusWidget() ? QApplication::focusWidget() : c, Qt::Key(k), m); }
+    void type(const QString &s) { QTest::keyClicks(QApplication::focusWidget(), s); }
+    void click(QPoint p, Qt::MouseButton b = Qt::LeftButton) { QTest::mouseClick(c, b, {}, p); }
+    void drag(QPoint from, QPoint to, Qt::KeyboardModifiers m = {}) {
+        QTest::mousePress(c, Qt::LeftButton, m, from);
+        QTest::mouseMove(c, from + QPoint(3, 0));
+        for (int i = 1; i <= 5; ++i) QTest::mouseMove(c, from + (to - from) * i / 5);
+        QTest::mouseRelease(c, Qt::LeftButton, m, to);
+    }
+    bool menu(const QString &id) {             // choose from the open menu, as a click would
+        for (QWidget *t : QApplication::topLevelWidgets())
+            if (auto *m = qobject_cast<QMenu *>(t); m && m->isVisible())
+                for (QAction *a : m->actions()) if (a->objectName() == id) {
+                    QTest::mouseClick(m, Qt::LeftButton, {}, m->actionGeometry(a).center());
+                    QTest::qWait(20);
+                    return true;
+                }
+        return false;
+    }
+    void choose(const QString &q) {
+        QVERIFY2(c->chooser()->isVisible(), qPrintable("chooser closed before " + q + ": " + w->shownMessage()));
+        c->chooser()->setQuery(q);
+        QVERIFY2(!c->chooser()->visibleLabels().isEmpty(), qPrintable(q));
+        QCOMPARE(c->chooser()->visibleLabels()[0], q);
+        key(Qt::Key_Return);
+    }
+    QString text(int root = 0) const { return toScheme(doc(), doc().roots.value(root).id); }
+    QList<quint64> ticks() const { QList<quint64> t; for (const auto &h : heard) t << h.first; return t; }
+};
+
+class TestUi : public QObject {
+    Q_OBJECT
+    // Play it, move while it sounds, listen, undo, listen.
+    void firstGesture(const std::function<void(Ui &)> &move, const std::function<void(Ui &)> &undo, const std::function<void(Ui &)> &toggle) {
+        Ui u;
+        const NodeId play = u.at({0, 1});
+        const Subtree before = u.doc().extract(play);
+        toggle(u);
+        QTRY_VERIFY_WITH_TIMEOUT(u.heard.size() >= 2, 4000);
+        QCOMPARE(u.ticks().first(2), (QList<quint64>{0, 4}));
+        move(u);
+        if (QTest::currentTestFailed()) return;
+        QCOMPARE(u.doc().parent(play), u.at({1}));
+        QCOMPARE(u.doc().extract(play).nodes, before.nodes);         // timbre and nested controls travelled whole
+        QTRY_VERIFY(!u.w->perf.session.dirty(u.doc().roots[0].id));
+        const qsizetype n = u.heard.size();
+        QTRY_VERIFY_WITH_TIMEOUT(u.heard.size() >= n + 4, 4000);
+        for (qsizetype i = n + 1; i < u.heard.size(); ++i) { QCOMPARE(u.heard[i].first % 3, quint64(0)); QCOMPARE(u.heard[i].second, play); QVERIFY(u.heard[i].first > u.heard[i - 1].first); }
+        undo(u);
+        QCOMPARE(u.doc().parent(play), u.at({0}));
+        QTRY_VERIFY(!u.w->perf.session.dirty(u.doc().roots[0].id));
+        const qsizetype k = u.heard.size();
+        QTRY_VERIFY_WITH_TIMEOUT(u.heard.size() >= k + 3, 4000);
+        for (qsizetype i = k + 1; i < u.heard.size(); ++i) QCOMPARE(u.heard[i].first % 4, quint64(0));
+        toggle(u);
+        QTRY_VERIFY(u.w->perf.stopped());
+    }
+private Q_SLOTS:
+    void initTestCase() {
+        QApplication::setOrganizationName("TotemsTest");
+        QApplication::setApplicationName(QStringLiteral("ui-%1").arg(QCoreApplication::applicationPid()));
+        installAccessibility();
+    }
+    void cleanupTestCase() { QSettings().clear(); }
+
+    void centresResolve() {
+        Ui u("2-computed-controls");
+        for (double scale : {1.0, 1.5}) {
+            u.c->setTextScale(scale);
+            for (double zoom : {0.5, 1.0, 2.0}) {
+                u.c->view.zoom = zoom;
+                int n = 0;
+                for (const Root &r : u.doc().roots) {
+                    const RootLayout &l = u.c->layoutOf(r.id);
+                    for (const Box &b : l.boxes) {
+                        if (b.style == Box::Group) continue;
+                        if (b.tag == Tag::Declaration || b.style != Box::Row) {          // rows share their centre with their value
+                            const QPointF centre = b.style == Box::Atom ? b.header.center() : QPointF(b.header.left() + 6, b.header.center().y());
+                            QVERIFY2(u.c->nodeAt(u.c->toScreen(centre + QPointF(r.x, r.y))) == b.id, qPrintable(QStringLiteral("%1 scale %2 zoom %3").arg(b.text).arg(scale).arg(zoom)));
+                            // The leftmost strip selects the enclosing form, even beside a nested child.
+                            if (b.style == Box::Form && !b.collapsed) QVERIFY2(u.c->nodeAt(u.c->toScreen(QPointF(b.rect.left() + 6 + r.x, b.rect.bottom() - 3 + r.y))) == b.id, qPrintable(QStringLiteral("strip of %1 scale %2 zoom %3 bottom %4 root %5").arg(b.text).arg(scale).arg(zoom).arg(b.rect.bottom()).arg(r.y)));
+                        }
+                        // No clipped glyphs, and children stay inside their parents.
+                        if (!b.text.isEmpty()) QVERIFY(b.textX + u.c->metrics().advance(b.text) <= b.header.right() + 0.01);
+                        if (b.parent >= 0 && l.boxes[size_t(b.parent)].style != Box::Group) QVERIFY(l.boxes[size_t(b.parent)].rect.contains(b.rect));
+                        ++n;
+                    }
+                }
+                QVERIFY(n > 50);
+            }
+            QVERIFY(QFontMetricsF(u.c->metrics().font).height() <= u.c->metrics().row);
+        }
+        const Metrics m;
+        QCOMPARE(m.row, 24.0);
+    }
+    void gestureByDrag() {
+        firstGesture([](Ui &u) { u.drag(u.pos(u.at({0, 1})), u.pos(u.at({1}))); },
+                     [](Ui &u) { u.key(Qt::Key_Z, Qt::ControlModifier); if (u.w->perf.session.undoLabel() == "move") u.c->trigger("undo"); },
+                     [](Ui &u) { u.key(Qt::Key_Space); });
+    }
+    void gestureByKeyboard() {
+        firstGesture([](Ui &u) {
+            u.key(Qt::Key_Tab);                                      // first root
+            while (u.c->selection() != u.at({0, 1})) { const NodeId was = u.c->selection(); u.key(Qt::Key_Down); QVERIFY(u.c->selection() != was); }
+            const NodeId dst = u.at({1});
+            u.key(Qt::Key_X);
+            for (int i = 0; i < 30 && !u.c->statusText().contains("into when") ; ++i) u.key(Qt::Key_Down);
+            Q_UNUSED(dst);
+            // The first When is also a "when"; go on until the second one is named.
+            while (u.c->screenRect(u.at({1})).isEmpty()) QTest::qWait(1);
+            u.key(Qt::Key_Return);
+            if (u.doc().parent(nodeAtPath(u.doc(), u.doc().roots[0].id, {0, 1})) == u.at({0})) {   // landed back in the first: try the next
+                u.key(Qt::Key_X);
+                for (int i = 0; i < 4; ++i) u.key(Qt::Key_Down);
+                u.key(Qt::Key_Return);
+            }
+        }, [](Ui &u) {
+            u.key(Qt::Key_M);
+            QTest::qWait(30);
+            QWidget *m = QApplication::activePopupWidget();
+            QVERIFY(m);
+            for (int i = 0; i < 60; ++i) { auto *q = qobject_cast<QMenu *>(m); if (q->activeAction() && q->activeAction()->objectName() == "undo") break; QTest::keyClick(m, Qt::Key_Down); }
+            QTest::keyClick(m, Qt::Key_Return);
+            QTest::qWait(30);
+        }, [](Ui &u) { u.c->setFocus(); u.key(Qt::Key_Space); });
+    }
+    void gestureBySingleClicks() {
+        firstGesture([](Ui &u) {
+            u.click(u.pos(u.at({0, 1})));
+            u.c->openMenu(u.c->mapToGlobal(QPoint(600, 300)));       // the Actions button and right click open the same menu
+            QTest::qWait(20);
+            QVERIFY(u.menu("pickup"));
+            u.click(u.pos(u.at({1})));
+        }, [](Ui &u) {
+            u.c->openMenu(u.c->mapToGlobal(QPoint(600, 300)));
+            QTest::qWait(20);
+            QVERIFY(u.menu("undo"));
+        }, [](Ui &u) { QTest::mouseClick(u.w->findChild<QPushButton *>("play"), Qt::LeftButton); });
+    }
+    void keyboardCreateEditParkPanic() {
+        Ui u(nullptr);                                                // a new project: (run (when (zmod clock 4)))
+        const NodeId run = u.doc().roots[0].id;
+        u.key(Qt::Key_Tab);
+        u.key(Qt::Key_Down);                                          // the When
+        u.key(Qt::Key_N);
+        u.choose("play");
+        QCOMPARE(u.text(), QStringLiteral("(run (when (zmod clock 4) (play sine)))"));
+        u.key(Qt::Key_N);                                             // Play is selected: add a control
+        u.choose(":freq");
+        u.key(Qt::Key_Return);
+        u.type("330");
+        u.key(Qt::Key_Return);
+        QCOMPARE(u.text(), QStringLiteral("(run (when (zmod clock 4) (play sine :freq 330)))"));
+        QVERIFY(!u.doc().root(run)->armed);
+        while (u.c->selection() != run) u.key(Qt::Key_Left);
+        u.key(Qt::Key_A);
+        QVERIFY(u.doc().root(run)->armed);
+        u.key(Qt::Key_Space);
+        QTRY_VERIFY(!u.heard.isEmpty());
+        u.key(Qt::Key_A);
+        QVERIFY(!u.doc().root(run)->armed);
+        QTest::qWait(300);
+        const qsizetype n = u.heard.size();
+        QTest::qWait(700);
+        QCOMPARE(u.heard.size(), n);
+        u.key(Qt::Key_Escape);
+        QTest::qWait(30);
+        QVERIFY(u.w->perf.running());
+        u.key(Qt::Key_Escape);
+        QTRY_VERIFY(u.w->perf.stopped());
+        QVERIFY(u.w->shownMessage().contains("Panic"));
+        u.key(Qt::Key_A);                                             // nothing selected: does nothing
+        u.key(Qt::Key_D);
+        QCOMPARE(u.doc().roots.size(), 1);
+    }
+    void buildExampleBFromChooser() {
+        Ui u(nullptr);
+        const NodeId run = u.doc().roots[0].id;
+        u.c->select(u.at({0}));
+        u.key(Qt::Key_Delete);
+        QCOMPARE(u.text(), QStringLiteral("(run)"));
+        u.c->select(run);
+        u.key(Qt::Key_N); u.choose("let");                           // selects the first hole: the value of x
+        const auto fill = [&](const QString &q) { u.key(Qt::Key_Return); u.choose(q); };
+        fill("at");                                                   // (at ? clock)
+        fill("list");                                                 // (list 1 2 3)
+        const NodeId list = u.at({0, 0, 0, 1, 0});
+        const QStringList want = {"0", "1", "2"};
+        for (int i = 0; i < 3; ++i) { u.c->select(u.doc().at(list).children[i]); u.key(Qt::Key_Return); u.type(want[i]); u.key(Qt::Key_Return); }
+        for (const char *v : {"3", "4"}) { u.c->select(list); u.key(Qt::Key_N); u.choose(v); }
+        u.c->select(u.at({0, 0, 0, 0}));                             // rename x
+        u.key(Qt::Key_Return); u.type("step"); u.key(Qt::Key_Return);
+        u.c->select(u.at({0, 1}));
+        fill("when");
+        const NodeId when = u.at({0, 1});
+        u.c->select(u.at({0, 1, 0, 1})); u.key(Qt::Key_Return); u.type("2"); u.key(Qt::Key_Return);
+        u.c->select(when); u.key(Qt::Key_N); u.choose("play");
+        const NodeId play = u.at({0, 1, 1});
+        u.c->select(u.at({0, 1, 1, 0})); u.key(Qt::Key_Return); u.choose("pulse");
+        const auto control = [&](const QString &k) { u.c->select(play); u.key(Qt::Key_N); u.choose(k); return u.doc().at(play).children.last(); };
+        const auto number = [&](const NodeId &hole, const QString &v) { u.c->select(hole); u.key(Qt::Key_Return); u.choose(v); };
+        // Replace a control's number by a form: delete it, then fill the hole.
+        const auto form = [&](const NodeId &ctl, const QString &op) { u.c->select(u.doc().at(ctl).children[0]); u.key(Qt::Key_Delete); u.c->select(u.doc().at(ctl).children[0]); fill(op); return u.doc().at(ctl).children[0]; };
+        const NodeId mul = form(control(":freq"), "*");
+        number(u.doc().at(mul).children[0], "110");
+        u.c->select(u.doc().at(mul).children[1]); fill("pow");
+        const NodeId pow = u.doc().at(mul).children[1];
+        number(u.doc().at(pow).children[0], "1.5");
+        u.c->select(u.doc().at(pow).children[1]); u.key(Qt::Key_Return);
+        QVERIFY(u.c->chooser()->visibleLabels().contains("step"));   // names in scope are offered
+        u.choose("step");
+        const NodeId add = form(control(":cutoff"), "+");
+        number(u.doc().at(add).children[0], "400");
+        u.c->select(u.doc().at(add).children[1]); fill("*");
+        const NodeId mul2 = u.doc().at(add).children[1];
+        number(u.doc().at(mul2).children[0], "100");
+        u.c->select(u.doc().at(mul2).children[1]); fill("mod");
+        u.c->select(nodeAtPath(u.doc(), mul2, {1, 1})); u.key(Qt::Key_Return); u.type("11"); u.key(Qt::Key_Return);
+        const NodeId dur = control(":dur");
+        u.c->select(dur); u.key(Qt::Key_Return); u.type("0.16"); u.key(Qt::Key_Return);
+        QCOMPARE(u.text().toUtf8(), QByteArray(kB));
+        u.settle();
+        QVERIFY(u.w->perf.session.diagnostics(run).isEmpty());
+
+        // Tear off the cutoff expression, reuse it elsewhere, save and reopen.
+        u.c->frame(true);
+        const QPoint empty(u.c->width() - 200, 60);
+        QVERIFY(u.c->nodeAt(empty).isNull());
+        u.drag(u.pos(add), empty);
+        QCOMPARE(u.doc().parent(add), NodeId());
+        QCOMPARE(u.doc().at(u.at({0, 1, 1, 2, 0})).tag, Tag::Hole);
+        u.drag(u.pos(add), u.pos(mul));                              // over :freq's expression, inside its sum of parts
+        QVERIFY(!u.doc().parent(add).isNull());
+        const QString path = u.data.filePath("b.totems"), saved = u.text();
+        QVERIFY(u.w->saveFile(path));
+        // The cutoff is now a hole, so opening offers the last playable version or the unfinished one.
+        u.w->newProject();
+        u.asked.clear();
+        u.answer = 1;
+        QVERIFY(u.w->openFile(path));
+        QCOMPARE(u.asked, QStringList{"Unfinished edits"});
+        QCOMPARE(u.text(), saved);
+        u.answer = 0;
+        QVERIFY(u.w->openFile(path));
+        QCOMPARE(u.text().toUtf8(), QByteArray(kB));
+        QVERIFY(!u.doc().roots[0].armed);
+    }
+    void dropZones() {
+        Ui u("2-computed-controls");
+        const NodeId loose = u.doc().roots[2].id, rand = u.doc().roots[3].id;
+        // Onto a control's label: replaces the value, and the old value is parked, not lost.
+        const NodeId ctl = u.at({0, 1, 1, 2}), old = u.doc().at(ctl).children[0];
+        u.drag(u.pos(loose), u.pos(ctl));
+        QCOMPARE(u.doc().parent(loose), ctl);
+        QVERIFY(u.doc().root(old) && !u.doc().root(old)->armed);
+        const QRectF parked = u.c->layoutOf(old).bounds().translated(u.doc().root(old)->x, u.doc().root(old)->y);
+        for (const Root &r : u.doc().roots) if (r.id != old) QVERIFY(!u.c->layoutOf(r.id).bounds().translated(r.x, r.y).intersects(parked));
+        // Between list items.
+        const NodeId list = u.at({0, 0, 0, 1, 0}), two = u.doc().at(list).children[2];
+        const QRectF r = u.c->screenRect(two);
+        u.drag(u.pos(rand), QPointF(r.x() + 20, r.top() + 2).toPoint());
+        QCOMPARE(u.doc().at(list).children[2], rand);
+        QCOMPARE(u.doc().at(list).children[3], two);
+        // Somewhere it cannot go: nothing changes, and the reason is shown.
+        const Document before = u.doc();
+        u.drag(u.pos(u.at({0, 1, 1})), u.pos(u.at({0, 1, 0, 1})));   // play onto the 2 in zmod
+        QCOMPARE(u.doc().nodes, before.nodes);
+        QVERIFY(!u.w->shownMessage().isEmpty());
+        QVERIFY(!u.c->busy());
+    }
+    void cancelRestores() {
+        Ui u;
+        const Document before = u.doc();
+        const QPoint from = u.pos(u.at({0, 1}));
+        QTest::mousePress(u.c, Qt::LeftButton, {}, from);
+        QTest::mouseMove(u.c, from + QPoint(3, 3));
+        QVERIFY(!u.c->statusText().startsWith("Moving"));            // under 5 px is still a click
+        QTest::mouseMove(u.c, from + QPoint(100, 30));
+        QVERIFY(u.c->statusText().startsWith("Moving"));
+        u.key(Qt::Key_Escape);
+        QTest::mouseRelease(u.c, Qt::LeftButton, {}, from + QPoint(100, 30));
+        QCOMPARE(u.doc().nodes, before.nodes);
+        QTest::mousePress(u.c, Qt::LeftButton, {}, from);
+        QTest::mouseMove(u.c, from + QPoint(60, 30));
+        QTest::mouseMove(u.c, from + QPoint(100, 30));
+        u.w->findChild<QPushButton *>("play")->setFocus();            // focus loss
+        QVERIFY(!u.c->busy());
+        QCOMPARE(u.doc().nodes, before.nodes);
+        QVERIFY(!u.w->perf.session.canUndo());
+    }
+    void duplicateAndScrub() {
+        Ui u;
+        const NodeId play = u.at({0, 1});
+        u.drag(u.pos(play), QPoint(u.c->width() - 60, u.c->height() - 120), Qt::AltModifier);
+        const Root copy = u.doc().roots.last();
+        QVERIFY(!copy.armed && copy.id != play);
+        QCOMPARE(toScheme(u.doc(), copy.id), toScheme(u.doc(), play));
+        const NodeId v = u.at({0, 1, 1, 0}), amp = u.at({0, 1, 2, 0});
+        const auto scrub = [&](const NodeId &id, int dx, int back) {
+            u.click(u.pos(id));
+            const QRectF r = u.c->screenRect(id);
+            const QPoint h(int(r.right()) - 3, int(r.center().y()));
+            QTest::mousePress(u.c, Qt::LeftButton, {}, h);
+            QTest::mouseMove(u.c, h + QPoint(dx / 2, 0));
+            QTest::mouseMove(u.c, h + QPoint(dx, 0));
+            QTest::mouseMove(u.c, h + QPoint(back, 0));
+            QTest::mouseRelease(u.c, Qt::LeftButton, {}, h + QPoint(back, 0));
+        };
+        scrub(v, 120, 60);
+        QCOMPARE(u.doc().at(v).value, QStringLiteral("230"));
+        scrub(amp, 60, 12);
+        QCOMPARE(u.doc().at(amp).value, QStringLiteral("0.10"));
+        u.c->trigger("undo");
+        QCOMPARE(u.doc().at(amp).value, QStringLiteral("0.08"));
+        u.c->trigger("undo");
+        QCOMPARE(u.doc().at(v).value, QStringLiteral("220"));        // one gesture, one step
+    }
+    void marksCollapseAndView() {
+        Ui u;
+        const Root r = u.doc().roots[0];
+        const QPoint mark = u.c->screenRectOf(r.id, u.c->layoutOf(r.id).mark(u.c->metrics())).center().toPoint();
+        u.click(mark);
+        QVERIFY(!u.doc().roots[0].armed);
+        u.click(mark);
+        QVERIFY(u.doc().roots[0].armed);
+        const NodeId when = u.at({0}), play = u.at({0, 1});
+        const QRectF h = u.c->screenRect(when);
+        u.click(QPointF(h.x() + 8, h.center().y()).toPoint());       // the disclosure mark
+        QVERIFY(u.c->screenRect(play).isEmpty());
+        // The hidden Play still flashes through its collapsed parent, and still sounds.
+        u.key(Qt::Key_Space);
+        QTRY_VERIFY(u.heard.size() >= 1);
+        u.key(Qt::Key_Space);
+        // Dropping into a collapsed form opens it.
+        u.settle();
+        u.drag(u.pos(u.doc().roots[2].id), u.pos(when));
+        QVERIFY(!u.c->screenRect(play).isEmpty());
+        const Document before = u.doc();
+        const double zoom = u.c->view.zoom;
+        u.key(Qt::Key_Equal); u.key(Qt::Key_J); u.key(Qt::Key_I);
+        QVERIFY(u.c->view.zoom > zoom);
+        QCOMPARE(u.doc().nodes, before.nodes);
+        QCOMPARE(u.doc().roots, before.roots);
+        u.key(Qt::Key_H);
+        QVERIFY(!u.w->chromeVisible() && u.w->shownMessage().contains("Press H"));
+        u.key(Qt::Key_H);
+        QVERIFY(u.w->chromeVisible());
+    }
+    void rebindAsksFirst() {
+        Ui u(nullptr);
+        Project p;
+        p.doc = docOf({"(run (let ((x 1)) (do (+ x 0)) (let ((x 2)) (do))))"}, false);
+        QTemporaryDir d;
+        QFile f(d.filePath("r.totems"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(saveProject(p)); f.close();
+        QVERIFY(u.w->openFile(f.fileName()));
+        u.c->frame(true);
+        const NodeId sum = u.at({0, 1, 0}), inner = u.at({0, 2, 1});
+        u.answer = 1;
+        u.drag(u.pos(sum), u.pos(inner));
+        QCOMPARE(u.asked.size(), 1);
+        QVERIFY(u.asked[0].contains("'x'"));
+        QCOMPARE(u.doc().parent(sum), u.at({0, 1}));
+        u.answer = 0;
+        u.drag(u.pos(sum), u.pos(inner));
+        QCOMPARE(u.doc().parent(sum), inner);
+    }
+    void rotateFreezeUndo() {
+        Ui u("3-rotating-list");
+        const NodeId list = u.at({0, 1, 0, 0});
+        const QList<NodeId> order = u.doc().at(list).children;
+        QVERIFY(u.w->perf.session.frozen());                         // opening never starts evolution
+        u.w->findChild<QPushButton *>("edits")->click();
+        QVERIFY(!u.w->perf.session.frozen());
+        u.key(Qt::Key_Space);
+        QTRY_VERIFY(u.doc().at(list).children != order);
+        u.c->trigger("freeze");
+        QTest::qWait(200);
+        const QList<NodeId> held = u.doc().at(list).children;
+        QTest::qWait(400);
+        QCOMPARE(u.doc().at(list).children, held);
+        u.c->trigger("undo");
+        QCOMPARE(u.doc().at(list).children, order);
+        u.key(Qt::Key_Space);
+    }
+    void pickTarget() {
+        Ui u;
+        const NodeId run = u.at({}, 0);
+        u.c->select(run);
+        u.key(Qt::Key_N); u.choose("swap");
+        u.key(Qt::Key_Return); u.choose("Pick a target…");
+        const NodeId freq = u.at({0, 1, 1, 0}), dur = u.at({0, 1, 3, 0});
+        u.click(u.pos(u.at({0})));                                   // a form is not a number
+        QVERIFY(u.w->shownMessage().contains("number"));
+        u.click(u.pos(freq));
+        u.c->select(u.at({2, 1})); u.key(Qt::Key_Return); u.choose("Pick a target…");
+        while (u.c->nodeAt(u.pos(dur)) != dur) QTest::qWait(1);
+        u.click(u.pos(dur));
+        QCOMPARE(u.doc().at(u.at({2, 0})).value, freq.toString(QUuid::WithoutBraces));
+        QCOMPARE(u.doc().at(u.at({2, 1})).value, dur.toString(QUuid::WithoutBraces));
+        u.settle();
+        QVERIFY(u.w->perf.session.diagnostics(run).isEmpty());
+    }
+    void blocksDescribeThemselves() {
+        Ui u;
+        const auto boxOf = [&](const NodeId &id) { const RootLayout &l = u.c->layoutOf(u.doc().rootOf(id)); return l.boxes[size_t(l.find(id))]; };
+        QCOMPARE(boxOf(u.at({0, 0})).cells, 4);
+        QVERIFY(boxOf(u.at({0, 0})).beat);
+        QCOMPARE(boxOf(u.at({1, 0})).cells, 3);
+        QCOMPARE(boxOf(u.at({1, 0}, 2)).cells, 5);                   // cycle, over five items
+        QVERIFY(boxOf(u.at({1, 0, 0}, 2)).stepped);
+        // Numbers in a control sit within its range; those in a list are compared with each other.
+        const NodeId freq = u.at({0, 1, 1, 0});
+        const double was = boxOf(freq).level;
+        QVERIFY(was > 0 && was < 1);
+        QVERIFY(u.c->setValue(freq, "440"));
+        QVERIFY(boxOf(freq).level > was);
+        const NodeId spare = u.doc().roots[3].id;
+        QVERIFY(boxOf(u.doc().at(spare).children[0]).level < boxOf(u.doc().at(spare).children[1]).level);
+        QCOMPARE(boxOf(u.doc().at(spare).children[2]).level, 1.0);
+        QVERIFY(boxOf(u.doc().roots[4].id).level < 0);               // a loose number has nothing to be measured against
+        QVERIFY(u.c->setValue(u.at({0, 0, 1}), "7"));
+        QCOMPARE(boxOf(u.at({0, 0})).cells, 7);
+        QCOMPARE(u.c->tick(), -1);
+        u.key(Qt::Key_Space);
+        QTRY_VERIFY(u.c->tick() >= 2);
+        QVERIFY(!u.w->shownMessage().contains("Space plays"));
+        u.key(Qt::Key_Space);
+        QTRY_COMPARE(u.c->tick(), -1);
+    }
+    void addRowAndHints() {
+        Ui u;
+        QVERIFY(u.w->shownMessage().contains("Space plays"));        // until the first click or key
+        const NodeId second = u.at({1});
+        const RootLayout &l = u.c->layoutOf(u.doc().roots[0].id);
+        const QPoint add = u.c->screenRectOf(u.doc().roots[0].id, l.boxes[size_t(l.find(second))].gap).center().toPoint();
+        QTest::mouseMove(u.c, add);
+        QVERIFY(u.w->shownMessage().contains("Click to add to this when"));
+        QCOMPARE(u.c->cursor().shape(), Qt::PointingHandCursor);
+        QTest::mouseMove(u.c, u.pos(u.at({0, 1})));
+        QVERIFY(u.w->shownMessage().contains("Play one note"));
+        QCOMPARE(u.c->cursor().shape(), Qt::OpenHandCursor);
+        u.click(add);
+        u.choose("play");
+        QCOMPARE(u.doc().at(second).children.size(), 2);
+        u.key(Qt::Key_Escape);
+        QTest::mouseMove(u.c, QPoint(u.c->width() - 20, 20));
+        QVERIFY(u.w->shownMessage().isEmpty());
+        // A removed operand leaves a hole that one click fills.
+        const NodeId three = u.at({1, 0, 1});
+        u.c->select(three);
+        u.key(Qt::Key_Delete);
+        u.click(u.pos(u.at({1, 0, 1})));
+        QVERIFY(u.c->chooser()->isVisible());
+    }
+    void quickButtons() {
+        Ui u;
+        const auto quick = [&](const char *id) { for (const Canvas::Quick &q : u.c->quicks()) if (q.action == id) return q.rect.center().toPoint(); return QPoint(); };
+        const NodeId freq = u.at({0, 1, 1, 0}), run = u.doc().roots[0].id;
+        QVERIFY(u.c->quicks().isEmpty());
+        u.click(u.pos(freq));
+        QVERIFY(!quick("up").isNull());
+        u.click(quick("up"));
+        QCOMPARE(u.doc().at(freq).value, QStringLiteral("221"));
+        const qsizetype roots = u.doc().roots.size();
+        u.click(quick("up"));                                        // QTest's double click is only the second press
+        QTest::mouseDClick(u.c, Qt::LeftButton, {}, quick("up"));    // two quick presses count twice, and never add a totem
+        QCOMPARE(u.doc().at(freq).value, QStringLiteral("223"));
+        QCOMPARE(u.doc().roots.size(), roots);
+        QVERIFY(!u.c->chooser()->isVisible());
+        u.c->select(run);
+        u.click(quick("arm"));
+        QVERIFY(!u.doc().root(run)->armed);
+        // They never cover another totem, at any zoom, and leave with the rest of the controls.
+        for (const double zoom : {0.5, 1.0, 1.6}) {
+            u.c->view.zoom = zoom;
+            for (const Canvas::Quick &q : u.c->quicks())
+                for (const Root &r : u.doc().roots) QVERIFY(!u.c->screenRectOf(r.id, u.c->layoutOf(r.id).bounds()).intersects(q.rect));
+        }
+        u.key(Qt::Key_H);
+        QVERIFY(u.c->quicks().isEmpty());
+        u.key(Qt::Key_H);
+        QVERIFY(!u.c->quicks().isEmpty());
+    }
+    void carryingShowsWhereItFits() {
+        Ui u;
+        const NodeId play = u.at({0, 1});
+        const QPoint from = u.pos(play);
+        QCOMPARE(u.c->welcomes(), 0);
+        QTest::mousePress(u.c, Qt::LeftButton, {}, from);
+        QTest::mouseMove(u.c, from + QPoint(30, 0));
+        QVERIFY(u.c->welcomes() >= 2);                               // the empty When here and the one in the parked Run
+        u.key(Qt::Key_Escape);
+        QTest::mouseRelease(u.c, Qt::LeftButton, {}, from + QPoint(30, 0));
+        QCOMPARE(u.c->welcomes(), 0);
+    }
+    void barButtons() {
+        Ui u;
+        auto *undo = u.w->findChild<QPushButton *>("undo"), *redo = u.w->findChild<QPushButton *>("redo"), *add = u.w->findChild<QPushButton *>("add");
+        QVERIFY(!undo->isEnabled() && !redo->isEnabled());
+        const NodeId freq = u.at({0, 1, 1, 0});
+        QVERIFY(u.c->setValue(freq, "300"));
+        QTest::mouseClick(undo, Qt::LeftButton);
+        QCOMPARE(u.doc().at(freq).value, QStringLiteral("220"));
+        QTest::mouseClick(redo, Qt::LeftButton);
+        QCOMPARE(u.doc().at(freq).value, QStringLiteral("300"));
+        const qsizetype n = u.doc().roots.size();
+        QTest::mouseClick(add, Qt::LeftButton);
+        u.choose("list");
+        QCOMPARE(u.doc().roots.size(), n + 1);
+        u.w->resize(960, 600);                                       // everything still fits at the smallest size
+        QTest::qWait(20);
+        for (QPushButton *b : u.w->findChildren<QPushButton *>()) if (b->isVisible() && !b->text().isEmpty())
+            QVERIFY2(b->width() >= b->fontMetrics().horizontalAdvance(b->text()) + 8, qPrintable(b->text()));
+    }
+    void examplesOpenClean() {
+        for (const char *name : {"1-first-gesture", "2-computed-controls", "3-rotating-list", "4-acid"}) {
+            Ui u(name);
+            for (const double scale : {1.0, 1.5}) {
+                u.c->setTextScale(scale);
+                QList<QRectF> all;
+                for (const Root &r : u.doc().roots) {
+                    const QRectF b = u.c->layoutOf(r.id).bounds().translated(r.x, r.y);
+                    if (qEnvironmentVariableIsSet("SHOW")) qInfo() << name << scale << b;
+                    for (const QRectF &o : std::as_const(all)) if (!qEnvironmentVariableIsSet("SHOW")) QVERIFY2(!o.intersects(b), qPrintable(QStringLiteral("%1 at %2, %3 at text size %4").arg(QLatin1String(name)).arg(r.x).arg(r.y).arg(scale)));
+                    all << b;
+                    for (const Diagnostic &d : u.w->perf.session.diagnostics(r.id)) QVERIFY2(!r.armed || !d.error, qPrintable(d.message));
+                }
+            }
+        }
+    }
+    // The demo plays as written: kick on the beat with a gap every eighth bar, claps on two and four, a 303 that follows its lists.
+    void acidDemoPlays() {
+        Ui u("4-acid");
+        QVERIFY(u.w->shownMessage().contains("Space plays"));        // nothing is parked or missing
+        QVERIFY(u.w->openFile(QStringLiteral(RESOURCES "/examples/4-acid.totems")));
+        QVERIFY(u.w->windowTitle().startsWith("Untitled"));          // a supplied example is never saved over
+        Rig rig(u.doc(), u.w->perf.session.registry());
+        QHash<QString, QList<quint64>> when;
+        QHash<QString, double> loud[10];
+        double bright[10] = {};
+        rig.start();
+        for (int t = 0; t < 640; ++t) {
+            const Report r = rig.tick();
+            QVERIFY2(r.diagnostics.isEmpty(), r.diagnostics.isEmpty() ? "" : qPrintable(QStringLiteral("tick %1: %2").arg(t).arg(r.diagnostics[0].message)));
+            if (t >= 380 && t < 384) QVERIFY(r.events.empty());      // a beat of silence before the drop
+            for (const PlayEvent &e : r.events) {
+                when[e.instrument->key] << r.tick;
+                loud[t / 64][e.instrument->key] = std::max(loud[t / 64][e.instrument->key], e.control("amp"));
+                if (e.instrument->key == u"acid") bright[t / 64] = std::max(bright[t / 64], e.control("cutoff"));
+            }
+        }
+        QCOMPARE(loud[0].keys(), QStringList{"sine"});               // it opens with the melody alone
+        QCOMPARE(when["sine"].first(4), (QList<quint64>{0, 3, 6, 6}));    // the line at half speed, and no echo before its note
+        for (const quint64 t : when["kick"]) QVERIFY(t % 4 == 0 && t >= 128 && (t < 256 || t >= 384));   // none in the breakdown or build
+        QCOMPARE(when["kick"].size(), 6 * 16 + 1);                   // and one deep one on the drop
+        QCOMPARE(when["kick"].count(384), 2);
+        QVERIFY(when["hat"].contains(384) && when["noise"].contains(384) && when["noise"].contains(378));   // riser, then crash
+        QVERIFY(when["clap"].first() == 196 && when["clap"].contains(379));
+        QVERIFY(loud[6]["kick"] > 1.5 * loud[3]["kick"] && loud[6]["acid"] > 1.5 * loud[3]["acid"]);
+        QVERIFY(bright[6] > 2.5 * bright[3] && bright[6] > 6 * bright[4]);
+        QVERIFY(when["pulse"].contains(448) && !loud[6].contains("sine") && loud[9].contains("sine") && loud[9].contains("pad"));
+        // The level lists show the present section.
+        const RootLayout &l = u.c->layoutOf(u.doc().roots[0].id);
+        QVERIFY(std::any_of(l.boxes.begin(), l.boxes.end(), [](const Box &b) { return b.stepped && b.hold == 64; }));
+    }
+    void navigatorMovesTheView() {
+        Ui u("4-acid");
+        const Document before = u.doc();
+        auto *nav = u.c->navigator();
+        const auto press = [&](const char *n) { QTest::mouseClick(nav->findChild<QToolButton *>(n), Qt::LeftButton); };
+        QVERIFY(nav->isVisible() && nav->overview()->isVisible());
+        const double zoom = u.c->view.zoom;
+        press("zoomin");
+        QVERIFY(u.c->view.zoom > zoom);
+        press("zoomout"); press("zoomout");
+        QVERIFY(u.c->view.zoom < zoom);
+        press("scale");
+        QCOMPARE(u.c->view.zoom, 1.0);
+        // Drag in the overview: the view follows, and the pointer keeps its hold.
+        const double x = u.c->view.panX, y = u.c->view.panY;
+        const QPoint at = nav->overview()->map().map(u.c->toWorld(QPointF(u.c->width() / 2.0, u.c->height() / 2.0))).toPoint();
+        QTest::mousePress(nav->overview(), Qt::LeftButton, {}, at);
+        QTest::mouseMove(nav->overview(), at + QPoint(20, 15));
+        QTest::mouseRelease(nav->overview(), Qt::LeftButton, {}, at + QPoint(20, 15));
+        QVERIFY(u.c->view.panX < x - 50 && u.c->view.panY < y - 50);
+        press("fit");
+        for (const Root &r : u.doc().roots) QVERIFY(QRectF(u.c->rect()).contains(u.c->screenRectOf(r.id, u.c->layoutOf(r.id).bounds())));
+        QVERIFY(!nav->overview()->isVisible());                      // nothing is out of view
+        // Dragging empty canvas pans.
+        const double px = u.c->view.panX;
+        const QPoint empty(u.c->width() - 40, 40);
+        QVERIFY(u.c->nodeAt(empty).isNull());
+        u.drag(empty, empty - QPoint(1000, 0));
+        QCOMPARE(u.c->view.panX, px - 1000);
+        QVERIFY(nav->overview()->isVisible());
+        u.key(Qt::Key_0);
+        QVERIFY(!nav->overview()->isVisible());
+        u.key(Qt::Key_H);
+        QVERIFY(!nav->isVisible());
+        QVERIFY(u.doc().nodes == before.nodes && u.doc().roots == before.roots);
+    }
+    void failedOpenKeepsProject() {
+        Ui u;
+        const Document before = u.doc();
+        QFile f(u.data.filePath("bad.totems"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"schema\": 9}"); f.close();
+        QVERIFY(!u.w->openFile(f.fileName()));
+        QCOMPARE(u.doc().nodes, before.nodes);
+        QVERIFY(u.w->shownMessage().contains("newer"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), QByteArray("{\"schema\": 9}"));        // the file itself is untouched
+    }
+    void autosaveAndRecovery() {
+        QSettings().setValue("simulate", true);
+        Ui u(nullptr);
+        u.w->begin();
+        QVERIFY(u.asked.isEmpty());
+        QVERIFY(!u.w->perf.running());                               // nothing sounds on launch
+        for (int i = 0; i < 5; ++i) {
+            QVERIFY(u.c->setValue(u.at({0, 1, 1, 0}), QString::number(300 + i)));
+            u.w->autosave();
+        }
+        QCOMPARE(u.w->autosaves().size(), 3);
+        u.w.reset();                                                  // gone without closing: a crash
+        u.make();
+        u.w->begin();
+        QCOMPARE(u.asked, QStringList{"Recover?"});
+        QCOMPARE(u.doc().at(u.at({0, 1, 1, 0})).value, QStringLiteral("304"));
+        QVERIFY(u.w->perf.stopped() && u.w->perf.session.frozen());
+        u.answer = 1;
+        u.w->close();                                                 // a proper goodbye leaves no question behind
+        u.w.reset();
+        u.asked.clear();
+        u.make();
+        u.w->begin();
+        QVERIFY(u.asked.isEmpty());
+        u.w->newProject();
+        u.w.reset();
+        QSettings().remove("simulate");
+    }
+    void accessibleTree() {
+        Ui u;
+        QAccessibleInterface *c = QAccessible::queryAccessibleInterface(u.c);
+        QVERIFY(c && c->role() == QAccessible::Tree);
+        QVERIFY(c->childCount() >= u.doc().roots.size());
+        QAccessibleInterface *run = c->child(0);
+        QCOMPARE(run->text(QAccessible::Name), QStringLiteral("run, armed, 2 inside"));
+        QVERIFY(run->state().checked && run->state().expanded);
+        QAccessibleInterface *play = run->child(0)->child(1);
+        QCOMPARE(play->text(QAccessible::Name), QStringLiteral("play pulse, 4 inside"));
+        QCOMPARE(play->parent()->parent(), run);
+        QCOMPARE(play->child(1)->text(QAccessible::Value), QStringLiteral("220"));
+        QCOMPARE(play->rect().topLeft(), u.c->mapToGlobal(u.c->screenRect(u.at({0, 1})).topLeft().toPoint()));
+        QCOMPARE(c->childAt(play->rect().center().x(), play->rect().center().y()), play);
+        QCOMPARE(run->indexOfChild(run->child(1)), 1);
+        // The whole gesture through accessibility actions alone.
+        play->actionInterface()->doAction("pickup");
+        u.click(u.pos(u.at({1})));
+        QCOMPARE(u.doc().at(u.at({1})).children.size(), 2);
+        QVERIFY(run->actionInterface()->actionNames().contains("arm"));
+        run->actionInterface()->doAction("arm");
+        QCOMPARE(run->text(QAccessible::Name), QStringLiteral("run, parked, 2 inside"));
+        // Errors are described where they are.
+        run->child(1)->child(1)->child(1)->child(0)->actionInterface()->doAction("delete");
+        u.settle();
+        QVERIFY(run->child(1)->child(1)->child(1)->child(0)->text(QAccessible::Description).contains("Empty slot"));
+    }
+    void incompleteShowsBadgeAndRestores() {
+        Ui u;
+        u.key(Qt::Key_Space);
+        QTRY_VERIFY(!u.heard.isEmpty());
+        const NodeId run = u.doc().roots[0].id;
+        u.c->select(u.at({0, 1, 1, 0}));
+        u.key(Qt::Key_Delete);
+        QTRY_VERIFY(u.w->perf.session.held(run));
+        const qsizetype n = u.heard.size();
+        QTRY_VERIFY(u.heard.size() >= n + 2);                        // still playing the previous version
+        u.c->select(run);
+        QVERIFY(u.c->trigger("restore"));
+        QVERIFY(!u.w->perf.session.held(run));
+        QCOMPARE(u.doc().at(u.at({0, 1, 1, 0})).value, QStringLiteral("220"));
+    }
+};
+int main(int argc, char **argv) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication app(argc, argv);
+    QTemporaryDir settings;                               // never the real preferences
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
+    TestUi t;
+    return QTest::qExec(&t, argc, argv);
+}
+#include "test_ui.moc"

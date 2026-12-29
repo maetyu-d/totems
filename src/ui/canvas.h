@@ -1,0 +1,216 @@
+// The free canvas of totems: drawing and every direct manipulation (spec §2, §3).
+#pragma once
+#include "ui/layout.h"
+#include "ui/performance.h"
+#include <QElapsedTimer>
+#include <QWidget>
+#include <memory>
+class QLineEdit;
+
+namespace totems {
+class Chooser;
+class Navigator;
+
+struct Look { QColor fill, text; };
+Look lookFor(Tag, const QString &value, bool odd, bool mono);
+
+struct CanvasAction {
+    QString id, text;
+    QString key;                     // shown in menus
+    std::function<void()> run;
+    bool enabled = true;
+};
+
+class Canvas final : public QWidget {
+    Q_OBJECT
+public:
+    explicit Canvas(Performance *, QWidget *parent = nullptr);
+    ~Canvas() override;
+
+    ViewState view;
+    void projectLoaded(const ViewState &, bool fit);
+    void frame(bool everything);
+    void setTextScale(double);
+    double textScale() const { return textScale_; }
+    void setMonochrome(bool);
+    bool monochrome() const { return mono_; }
+    void setReducedMotion(bool);
+    QRectF extent() const;                         // everything on the canvas, in world coordinates
+    void centreOn(QPointF world);
+    Navigator *navigator() const { return nav_; }
+    void placeNavigator();
+    void setHelpers(bool);                         // hover hints and the buttons beside the selection
+
+    // Asks before a reference changes meaning. Replaceable for tests.
+    std::function<bool(const QString &)> confirm;
+
+    const Document &document() const { return perf_->session.draft(); }
+    QString problemAt(const NodeId &) const;
+    bool setValue(const NodeId &, const QString &text);
+    NodeId selection() const { return selected_; }
+    void select(const NodeId &);
+    QList<CanvasAction> actions();   // for the selection and the canvas; menus, keys and accessibility share it
+    bool trigger(const QString &id);
+    void openMenu(const QPoint &at);
+
+    bool busy() const { return mode_ != Mode::Idle; }
+    void cancel();
+    bool editingText() const;
+    Chooser *chooser() const { return chooser_; }
+    QLineEdit *editor() const { return editor_; }
+
+    const RootLayout &layoutOf(const NodeId &root) const;
+    const Metrics &metrics() const { return *metrics_; }
+    QRectF screenRect(const NodeId &) const;       // header, in widget coordinates; empty when hidden
+    QRectF screenRectOf(const NodeId &root, const QRectF &local) const;
+    NodeId nodeAt(QPointF screen) const;
+    QPointF toWorld(QPointF s) const { return QPointF((s.x() - view.panX) / view.zoom, (s.y() - view.panY) / view.zoom); }
+    QPointF toScreen(QPointF w) const { return QPointF(w.x() * view.zoom + view.panX, w.y() * view.zoom + view.panY); }
+    QString statusText() const;                    // breadcrumb, value or error for the bottom line
+    QString statusError() const;
+    void zoomBy(double factor, QPointF about);
+    struct Quick { QString action, text, key; QRectF rect; };
+    QList<Quick> quicks();                         // the buttons beside the selection, in widget coordinates
+    int welcomes() const { return int(welcome_.size()); }   // places lit up for the piece being carried
+    qint64 tick() const { return tick_; }          // the tick being heard, or -1
+    std::vector<qint64> frameNs;                   // paint times, for the soak harness
+
+Q_SIGNALS:
+    void statusChanged();
+    void message(const QString &);
+    void hideControls();
+    void viewChanged();
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void mousePressEvent(QMouseEvent *) override;
+    void mouseMoveEvent(QMouseEvent *) override;
+    void mouseReleaseEvent(QMouseEvent *) override;
+    void mouseDoubleClickEvent(QMouseEvent *) override;
+    void wheelEvent(QWheelEvent *) override;
+    void contextMenuEvent(QContextMenuEvent *) override;
+    void keyPressEvent(QKeyEvent *) override;
+    void focusOutEvent(QFocusEvent *) override;
+    bool focusNextPrevChild(bool) override { return false; }   // Tab walks the roots
+    bool eventFilter(QObject *, QEvent *) override;
+    bool event(QEvent *) override;
+    void leaveEvent(QEvent *) override;
+    void resizeEvent(QResizeEvent *) override;
+
+private:
+    enum class Mode { Idle, Press, Pan, Drag, Scrub, Pickup, PickTarget };
+    struct Drop { Place place; QString why; QRectF line, outline; NodeId root, owner; bool valid = false; };
+
+    void refresh();                                // after any session change
+    bool run(const QString &label, std::function<EditError(Document &)>, const QString &mergeKey = {});
+    void say(const QString &);
+    const Document &doc() const { return perf_->session.draft(); }
+    const Registry &reg() const { return perf_->session.registry(); }
+    const Box *box(const NodeId &) const;
+    bool hitMark(QPointF world, NodeId *root) const;
+    QRectF scrubHandle(const NodeId &) const;      // screen
+    QPointF freeSpot(const NodeId &nearRoot, double worldY) const;
+    QPointF openSpot() const;
+    QPoint beside(const NodeId &) const;
+
+    void beginCarry(const NodeId &, bool copy, QPointF grab);
+    void endCarry();
+    Drop dropAt(QPointF world) const;
+    Drop dropOn(const NodeId &target, int option) const;   // named destinations for the keyboard
+    static QString optionName(int option);
+    Drop describe(Place, const NodeId &owner) const;
+    bool place(const Drop &);
+    void updateEdgePan();
+
+    void create(const Place &, const QPoint &at, const NodeId &near);
+    void edit(const NodeId &);
+    void openEditor(const NodeId &);
+    void commitEditor();
+    void closeEditor();
+    void beginTargetPick(const NodeId &hole);
+    void finishTargetPick(const NodeId &);
+    void addInside(const NodeId &form);
+    void wrap(const NodeId &);
+    void toggleCollapse(const NodeId &);
+    void duplicate(const NodeId &);
+    void detach(const NodeId &);
+    void remove(const NodeId &);
+    void toggleArm(const NodeId &root);
+    void step(int dx, int dy);
+    void cycleRoots(int d);
+    void reveal(const NodeId &);
+    void nudge(const NodeId &, int steps, const QString &key, const QString &base);
+
+    void onCue(const Report &);
+    QRegion movingParts() const;
+    void paintRoot(QPainter &, const Root &, const RootLayout &, bool ghostOnly) const;
+    void paintBoxes(QPainter &, const Document &, const RootLayout &, QPointF origin, double alpha, const NodeId &ghost, bool dim) const;
+    void paintFeedback(QPainter &) const;
+    QRect px(const QRectF &world) const;
+    void paintSteps(QPainter &, const Box &, const QRect &, const Look &) const;
+    void paintHover(QPainter &) const;
+    void paintLinks(QPainter &) const;
+    void paintQuicks(QPainter &);
+    void paintCarryLabel(QPainter &) const;
+    void hoverAt(QPointF screen);
+    bool overGap(const NodeId &, QPointF screen) const;
+    void findWelcomes();
+    QRectF spotOf(const Place &, bool *line) const;   // where a place is drawn, in world coordinates
+    QString dropText() const;
+    QString hintText() const;
+
+    Performance *perf_;
+    std::unique_ptr<Metrics> metrics_;
+    double textScale_ = 1;
+    bool mono_ = false, calm_ = false;
+    mutable QHash<NodeId, RootLayout> layouts_;
+    Document shown_;                               // the draft the layouts were built from
+    QHash<NodeId, Diagnostic> problems_;           // static, by node
+    QHash<NodeId, Diagnostic> live_;               // from evaluation, by node
+    QHash<NodeId, quint64> liveTick_;
+
+    NodeId selected_;
+    Mode mode_ = Mode::Idle;
+    QPointF pressScreen_, pressWorld_, cursor_;
+    Qt::KeyboardModifiers pressMods_;
+    double pressPanX_ = 0, pressPanY_ = 0;
+    NodeId pressed_, hover_;
+    // A lifted subtree
+    NodeId carried_;                               // source node, or null for a copy
+    Subtree carriedTree_;
+    Document carriedDoc_;
+    RootLayout carriedLayout_;
+    QPointF grab_;
+    bool copy_ = false, keyboardPickup_ = false;
+    Drop drop_;
+    NodeId dropTarget_;
+    int dropOption_ = 0;
+    QTimer edge_;
+    // Scrub
+    NodeId scrub_;
+    QString scrubBase_, scrubKey_;
+    int scrubStep_ = 0;
+    NodeId pickHole_;
+
+    Chooser *chooser_;
+    Navigator *nav_;
+    QLineEdit *editor_;
+    NodeId editing_;
+
+    struct Welcome { QRectF at; bool line; };
+    QList<Welcome> welcome_;
+    BindingMap bound_;                             // reference -> the name it means
+    NodeId over_;                                  // under the resting pointer
+    NodeId overMark_;
+    QString overQuick_;
+    bool helpers_ = true, touched_ = false, quickPress_ = false;
+    qint64 tick_ = -1;
+
+    QHash<NodeId, qint64> flash_;                  // node -> steady time at which it fades
+    QHash<NodeId, int> counts_;                    // recent notes, for reduced motion
+    QTimer fade_;
+    QString watched_;
+    quint64 gesture_ = 0;
+};
+
+}

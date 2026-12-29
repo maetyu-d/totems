@@ -1,0 +1,22 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {"major": 3, "minor": 25, "patch": 0},
+  "configurePresets": [
+    {"name": "dev", "generator": "Ninja", "binaryDir": "${sourceDir}/build/dev",
+     "cacheVariables": {"CMAKE_BUILD_TYPE": "RelWithDebInfo"}},
+    {"name": "release", "generator": "Ninja", "binaryDir": "${sourceDir}/build/release",
+     "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "TOTEMS_REQUIRE_INTEGRATION": "ON"}},
+    {"name": "headless", "generator": "Ninja", "binaryDir": "${sourceDir}/build/headless",
+     "cacheVariables": {"CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOTEMS_GUI": "OFF"}}
+  ],
+  "buildPresets": [
+    {"name": "dev", "configurePreset": "dev"},
+    {"name": "release", "configurePreset": "release"},
+    {"name": "headless", "configurePreset": "headless"}
+  ],
+  "testPresets": [
+    {"name": "dev", "configurePreset": "dev", "output": {"outputOnFailure": true}, "filter": {"exclude": {"label": "soak"}}},
+    {"name": "release", "configurePreset": "release", "output": {"outputOnFailure": true}, "filter": {"exclude": {"label": "soak"}}},
+    {"name": "headless", "configurePreset": "headless", "output": {"outputOnFailure": true}}
+  ]
+}

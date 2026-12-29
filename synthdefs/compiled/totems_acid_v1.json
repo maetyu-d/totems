@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "key": "acid",
+  "def": "totems_acid_v1",
+  "file": "totems_acid_v1.scsyndef",
+  "maxLifetimeSec": 9,
+  "controls": {
+    "freq": [110, 20, 2000, "Hz"],
+    "amp": [0.2, 0, 0.6, "linear"],
+    "dur": [0.15, 0.01, 8, "s"],
+    "pan": [0, -1, 1, "bipolar"],
+    "cutoff": [400, 40, 8000, "Hz"],
+    "res": [0.75, 0, 1, "ratio"],
+    "env": [3, 0, 6, "octaves"],
+    "wave": [0, 0, 1, "saw-square"],
+    "glide": [0, -24, 24, "semitones"]
+  }
+}

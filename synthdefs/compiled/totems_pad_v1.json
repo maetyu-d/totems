@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "key": "pad",
+  "def": "totems_pad_v1",
+  "file": "totems_pad_v1.scsyndef",
+  "maxLifetimeSec": 9,
+  "controls": {
+    "freq": [220, 20, 4000, "Hz"],
+    "amp": [0.1, 0, 0.4, "linear"],
+    "dur": [2, 0.05, 8, "s"],
+    "pan": [0, -1, 1, "bipolar"],
+    "cutoff": [1200, 40, 12000, "Hz"]
+  }
+}

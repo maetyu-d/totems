@@ -1,0 +1,462 @@
+{
+    "allowEdits": false,
+    "bpm": 120,
+    "instruments": [
+        {
+            "def": "totems_noise_v1",
+            "key": "noise"
+        },
+        {
+            "def": "totems_pulse_v1",
+            "key": "pulse"
+        }
+    ],
+    "nodes": {
+        "0075350c-a20b-5e6e-9fdb-af0c89973983": {
+            "children": [
+                "c55e722c-e7d3-54a4-a62c-af59ba5f919a"
+            ],
+            "tag": "control",
+            "value": "amp"
+        },
+        "00e9e570-39df-5363-85dc-0677f6136fcd": {
+            "children": [
+            ],
+            "tag": "reference",
+            "value": "step"
+        },
+        "0181f575-6825-5956-9c77-e2d2a006f5ae": {
+            "children": [
+                "0f3c84b8-48be-5c8f-845d-40a753c93cda",
+                "92f9b0b1-de64-5d10-baa4-2bd4da74bae6"
+            ],
+            "tag": "form",
+            "value": "+"
+        },
+        "03154eb0-2d6f-55a8-b7cd-b324b71a48f4": {
+            "children": [
+                "cf4c9654-620b-534a-8e46-6984fe0ae346",
+                "00e9e570-39df-5363-85dc-0677f6136fcd"
+            ],
+            "tag": "form",
+            "value": "pow"
+        },
+        "07bcfa3f-84f8-5b02-9184-ab46e87ee543": {
+            "children": [
+            ],
+            "tag": "declaration",
+            "value": "step"
+        },
+        "09453f20-2d7e-5425-808a-59b1dc59bfbb": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "8"
+        },
+        "0f3c84b8-48be-5c8f-845d-40a753c93cda": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "1"
+        },
+        "0fa56014-d660-5ff3-b8c7-5edd5cb7ed13": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "11"
+        },
+        "184bcf01-7ab9-5d5d-a69f-37800fdf026a": {
+            "children": [
+            ],
+            "tag": "reference",
+            "value": "clock"
+        },
+        "1942ff78-2b73-5617-8a05-3ff0283b5f55": {
+            "children": [
+                "215d7015-b523-562c-bba0-f1dd16e7c85e",
+                "b5945d05-e0e0-5d17-bbcc-fbd03a8d9aee",
+                "0075350c-a20b-5e6e-9fdb-af0c89973983",
+                "ecacf371-9197-56b1-8ac9-105afe8d937f"
+            ],
+            "tag": "form",
+            "value": "play"
+        },
+        "19f0b3a1-50fc-5ca9-ac88-11e719861364": {
+            "children": [
+                "5ba2e343-08d0-5b0b-9f5e-28d9bbe1ea51",
+                "a15ccfe8-9008-5306-87ea-135b787eac76"
+            ],
+            "tag": "form",
+            "value": "let"
+        },
+        "215d7015-b523-562c-bba0-f1dd16e7c85e": {
+            "children": [
+            ],
+            "tag": "instrument",
+            "value": "noise"
+        },
+        "258f483b-7cd8-5701-af31-7852e1c36f75": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "2"
+        },
+        "273db988-9780-5d5d-bf72-fa3e7847a3da": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "4"
+        },
+        "37aacc11-7013-58b9-b7db-4bc6e47a1e45": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "5"
+        },
+        "387b15cb-79cf-575f-aae7-db5c45dc9091": {
+            "children": [
+                "7a388ae7-78b4-57d5-b841-d924ed8722cd",
+                "1942ff78-2b73-5617-8a05-3ff0283b5f55"
+            ],
+            "tag": "form",
+            "value": "when"
+        },
+        "42bc341e-7f94-507e-a9ab-64f8d3521b7b": {
+            "children": [
+                "4415d7ab-8f43-5ad2-9229-8063be2f0078"
+            ],
+            "tag": "control",
+            "value": "cutoff"
+        },
+        "4415d7ab-8f43-5ad2-9229-8063be2f0078": {
+            "children": [
+                "bf1a3720-718c-507c-a542-3ca8119ae9ff",
+                "662c2ce3-308c-568d-9d15-bd4828562424"
+            ],
+            "tag": "form",
+            "value": "+"
+        },
+        "4bcd7265-e438-5535-80f2-ddb5d94d8424": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "110"
+        },
+        "4c3f3009-8ab9-53d8-abce-eca96dded13e": {
+            "children": [
+                "ac11ec39-d3a6-5edd-95c1-9c6c575bdd71",
+                "bcd4095e-72a6-5021-b10c-1093575f2e5e"
+            ],
+            "tag": "form",
+            "value": "zmod"
+        },
+        "57c47cb7-66e3-5f5c-9135-9e3f83f673a9": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "0.16"
+        },
+        "5ba2e343-08d0-5b0b-9f5e-28d9bbe1ea51": {
+            "children": [
+                "a319e88a-9505-57d2-aa83-aaae7537d0f0"
+            ],
+            "tag": "bindings",
+            "value": ""
+        },
+        "5db48983-829e-50a4-8602-388425ff17b6": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "1"
+        },
+        "609d4482-00da-5f6b-87ce-98435e4f27ba": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "3"
+        },
+        "662c2ce3-308c-568d-9d15-bd4828562424": {
+            "children": [
+                "7c998fbe-b72e-5b18-aaf9-bcb113c88cfa",
+                "af97a7a1-44bf-5c17-9db9-b5d373d8f215"
+            ],
+            "tag": "form",
+            "value": "*"
+        },
+        "69f613ba-0383-58ff-8244-2f4885a055ac": {
+            "children": [
+            ],
+            "tag": "reference",
+            "value": "clock"
+        },
+        "745afc46-84cb-5e95-ad5d-aad168b29f3b": {
+            "children": [
+            ],
+            "tag": "reference",
+            "value": "clock"
+        },
+        "7678f1a9-ce95-5624-a7e5-3b0d305aa0ea": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "900"
+        },
+        "7a388ae7-78b4-57d5-b841-d924ed8722cd": {
+            "children": [
+                "184bcf01-7ab9-5d5d-a69f-37800fdf026a",
+                "09453f20-2d7e-5425-808a-59b1dc59bfbb"
+            ],
+            "tag": "form",
+            "value": "zmod"
+        },
+        "7b1bdbe9-2c50-5b0b-9eaa-f19368b1759c": {
+            "children": [
+                "4bcd7265-e438-5535-80f2-ddb5d94d8424",
+                "03154eb0-2d6f-55a8-b7cd-b324b71a48f4"
+            ],
+            "tag": "form",
+            "value": "*"
+        },
+        "7c998fbe-b72e-5b18-aaf9-bcb113c88cfa": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "100"
+        },
+        "7cbdb1af-cd3d-54cc-a52b-100164e62670": {
+            "children": [
+                "b3ab92ed-271e-538c-b91f-940317e2ab0a",
+                "5db48983-829e-50a4-8602-388425ff17b6",
+                "258f483b-7cd8-5701-af31-7852e1c36f75",
+                "609d4482-00da-5f6b-87ce-98435e4f27ba",
+                "273db988-9780-5d5d-bf72-fa3e7847a3da"
+            ],
+            "tag": "form",
+            "value": "list"
+        },
+        "7f496250-947f-5e6d-a440-f4e73ad01216": {
+            "children": [
+                "7b1bdbe9-2c50-5b0b-9eaa-f19368b1759c"
+            ],
+            "tag": "control",
+            "value": "freq"
+        },
+        "8525a063-53b4-56b1-aced-8c9e36596d10": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "0.05"
+        },
+        "883d8876-f1b1-5fbf-9184-8ef060f3e4e0": {
+            "children": [
+                "fede737e-5b36-56ba-ad33-b9bf9f2f8192",
+                "7f496250-947f-5e6d-a440-f4e73ad01216",
+                "42bc341e-7f94-507e-a9ab-64f8d3521b7b",
+                "b54dbcc8-a068-5b5f-a730-32544e4ffa56"
+            ],
+            "tag": "form",
+            "value": "play"
+        },
+        "913ef076-b4df-534f-9d2b-4ae24414db3f": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "100"
+        },
+        "92f9b0b1-de64-5d10-baa4-2bd4da74bae6": {
+            "children": [
+                "a5dec0c0-3198-565b-9842-40792c32eb45",
+                "37aacc11-7013-58b9-b7db-4bc6e47a1e45"
+            ],
+            "tag": "form",
+            "value": "mod"
+        },
+        "97c5de19-64d4-54b6-8566-44f9f6545928": {
+            "children": [
+                "913ef076-b4df-534f-9d2b-4ae24414db3f",
+                "7678f1a9-ce95-5624-a7e5-3b0d305aa0ea"
+            ],
+            "tag": "form",
+            "value": "rand"
+        },
+        "98432b79-ce84-595c-bb00-4632b829933c": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "200"
+        },
+        "a15ccfe8-9008-5306-87ea-135b787eac76": {
+            "children": [
+                "4c3f3009-8ab9-53d8-abce-eca96dded13e",
+                "883d8876-f1b1-5fbf-9184-8ef060f3e4e0"
+            ],
+            "tag": "form",
+            "value": "when"
+        },
+        "a319e88a-9505-57d2-aa83-aaae7537d0f0": {
+            "children": [
+                "07bcfa3f-84f8-5b02-9184-ab46e87ee543",
+                "fbb11aab-677a-5b0c-b6a5-5df76061b10b"
+            ],
+            "tag": "binding",
+            "value": ""
+        },
+        "a5dec0c0-3198-565b-9842-40792c32eb45": {
+            "children": [
+            ],
+            "tag": "reference",
+            "value": "clock"
+        },
+        "ac11ec39-d3a6-5edd-95c1-9c6c575bdd71": {
+            "children": [
+            ],
+            "tag": "reference",
+            "value": "clock"
+        },
+        "af97a7a1-44bf-5c17-9db9-b5d373d8f215": {
+            "children": [
+                "69f613ba-0383-58ff-8244-2f4885a055ac",
+                "0fa56014-d660-5ff3-b8c7-5edd5cb7ed13"
+            ],
+            "tag": "form",
+            "value": "mod"
+        },
+        "b0931390-e9c8-5f68-bc70-69995c34b242": {
+            "children": [
+                "19f0b3a1-50fc-5ca9-ac88-11e719861364"
+            ],
+            "tag": "form",
+            "value": "run"
+        },
+        "b3ab92ed-271e-538c-b91f-940317e2ab0a": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "0"
+        },
+        "b54dbcc8-a068-5b5f-a730-32544e4ffa56": {
+            "children": [
+                "57c47cb7-66e3-5f5c-9135-9e3f83f673a9"
+            ],
+            "tag": "control",
+            "value": "dur"
+        },
+        "b5945d05-e0e0-5d17-bbcc-fbd03a8d9aee": {
+            "children": [
+                "b6c69821-e3aa-55a3-87f1-81f462ea9a31"
+            ],
+            "tag": "control",
+            "value": "freq"
+        },
+        "b6c69821-e3aa-55a3-87f1-81f462ea9a31": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "6000"
+        },
+        "bcd4095e-72a6-5021-b10c-1093575f2e5e": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "2"
+        },
+        "bf1a3720-718c-507c-a542-3ca8119ae9ff": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "400"
+        },
+        "c55e722c-e7d3-54a4-a62c-af59ba5f919a": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "0.05"
+        },
+        "cf4c9654-620b-534a-8e46-6984fe0ae346": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "1.5"
+        },
+        "d6d2b657-e2e5-53a8-bcdb-237beae12fcf": {
+            "children": [
+                "98432b79-ce84-595c-bb00-4632b829933c",
+                "0181f575-6825-5956-9c77-e2d2a006f5ae"
+            ],
+            "tag": "form",
+            "value": "*"
+        },
+        "db62d32b-5200-5599-b508-3481676e4bd3": {
+            "children": [
+                "387b15cb-79cf-575f-aae7-db5c45dc9091"
+            ],
+            "tag": "form",
+            "value": "run"
+        },
+        "ecacf371-9197-56b1-8ac9-105afe8d937f": {
+            "children": [
+                "8525a063-53b4-56b1-aced-8c9e36596d10"
+            ],
+            "tag": "control",
+            "value": "dur"
+        },
+        "fbb11aab-677a-5b0c-b6a5-5df76061b10b": {
+            "children": [
+                "7cbdb1af-cd3d-54cc-a52b-100164e62670",
+                "745afc46-84cb-5e95-ad5d-aad168b29f3b"
+            ],
+            "tag": "form",
+            "value": "at"
+        },
+        "fede737e-5b36-56ba-ad33-b9bf9f2f8192": {
+            "children": [
+            ],
+            "tag": "instrument",
+            "value": "pulse"
+        }
+    },
+    "projectId": "c6bbb0a3-0c43-558a-a884-41596993a7e4",
+    "recovery": null,
+    "roots": [
+        {
+            "armed": true,
+            "id": "b0931390-e9c8-5f68-bc70-69995c34b242",
+            "x": 0,
+            "y": 0
+        },
+        {
+            "armed": false,
+            "id": "db62d32b-5200-5599-b508-3481676e4bd3",
+            "x": 420,
+            "y": 0
+        },
+        {
+            "armed": false,
+            "id": "d6d2b657-e2e5-53a8-bcdb-237beae12fcf",
+            "x": 720,
+            "y": 0
+        },
+        {
+            "armed": false,
+            "id": "97c5de19-64d4-54b6-8566-44f9f6545928",
+            "x": 720,
+            "y": 280
+        }
+    ],
+    "schema": 1,
+    "seed": "1",
+    "tpb": 4,
+    "view": {
+        "collapsed": [
+        ],
+        "panX": 0,
+        "panY": 0,
+        "zOrder": [
+            "b0931390-e9c8-5f68-bc70-69995c34b242",
+            "db62d32b-5200-5599-b508-3481676e4bd3",
+            "d6d2b657-e2e5-53a8-bcdb-237beae12fcf",
+            "97c5de19-64d4-54b6-8566-44f9f6545928"
+        ],
+        "zoom": 1
+    }
+}

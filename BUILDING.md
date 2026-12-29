@@ -1,0 +1,166 @@
+# Building Totems
+
+Status on 2026-12-29: every slice in §12 of the spec is built. Remaining work is on platforms and hardware that were not available. See [Verification](#verification).
+
+## What you need
+
+| | Used here | Needed for |
+|---|---|---|
+| CMake 3.25+, Ninja, C++20 compiler | Apple clang 21 | everything |
+| Qt 6.5+ | 6.8.3 | everything; the headless preset uses only Core and Test |
+| Python 3 | 3.9.6 | the acceptance check |
+| SuperCollider | 3.14.1 | sound, integration tests, rebuilding SynthDefs |
+
+The compiled SynthDefs are included, so building does not need sclang.
+
+## Build and run
+
+`build.sh` looks for Qt in `~/Qt` and for ctest beside cmake, then builds and runs the unit tests:
+
+~~~sh
+./build.sh dev
+~~~
+
+~~~sh
+open build/dev/Totems.app
+~~~
+
+The commands from the spec, with Qt named explicitly:
+
+~~~sh
+export CMAKE_PREFIX_PATH=~/Qt/6.8.3
+cmake --preset dev
+cmake --build --preset dev
+ctest --preset dev --output-on-failure
+cmake --build --preset dev --target build_synthdefs
+ctest --preset dev -L integration --output-on-failure
+~~~
+
+On this Mac ctest is not on the PATH. It is in `~/.local/opt/cmake/CMake.app/Contents/bin`.
+
+`TOTEMS_TEST_DEVICE` names the output the sound tests use, for example `"BlackHole 2ch"`, which keeps them silent. Unset, they play quietly through the default output.
+
+| Preset | Difference |
+|---|---|
+| dev | Integration tests skip, and say so, when scsynth is missing |
+| release | Optimised. Missing scsynth or SynthDefs fail the integration tests |
+| headless | Core, runtime and `totems_trace` only. No GUI |
+
+The soak runs for ten minutes in a visible window and is left out of the presets:
+
+~~~sh
+build/dev/tests/soak 600
+~~~
+
+To make a Mac app that runs without Qt installed:
+
+~~~sh
+cmake --build --preset release --target package_app
+~~~
+
+## Where things are
+
+| Path | Contents |
+|---|---|
+| `src/core` | Totems as data: operators, parser, validation, evaluator, edits, project files |
+| `src/runtime` | Clock, engine, session with history, scheduler, `totems_trace` |
+| `src/sc` | OSC, server handshake, the scsynth child process |
+| `src/ui` | Layout, canvas, chooser, accessibility, window |
+| `synthdefs` | Source, manifests and compiled instruments |
+| `examples` | Four projects, written by the `make_examples` target |
+| `tests` | Unit, offscreen UI, integration and soak |
+
+An edit goes to the session's draft, is validated on a worker, and is sent to the engine as one message. The engine applies it between ticks. Simulation follows the same path and changes only the last step, where notes would go to scsynth.
+
+## Decisions the spec left open
+
+- A slow drift between the system clock and the steady clock moves the OSC timetag by at most 0.1 ms per tick. A jump over 50 ms, or a stall over 2 s, stops playback.
+- Automatic edits appear when they are heard. Starting a gesture first brings the canvas up to date.
+- A control's value sits beside its name when it is one word, and below when it is a block.
+- scsynth is started with `-R 0` where supported, so it is not advertised on the network.
+- scsynth 3.14.1 crashes on exit if notes are still sounding. Totems frees them and waits for the reply before asking it to quit.
+- Saving during an edit stores the last playable version too, but only if the edit leaves a `run` unable to play.
+- An imported instrument's file cannot prove that its voices end. One that outlives its declared lifetime is freed and named in the log.
+- Qt 6.8 asks for Apple's AGL framework, which the macOS 26 SDK lacks. `cmake/gui.cmake` drops it from the link. The Qt installation is not changed.
+- `acid`, `kick`, `clap`, `hat` and `pad` are supplied beside the three sounds §8 requires. They load from their manifests like any instrument, so the core still knows only the original three.
+- The interface adds to §2 without changing its colours or block sizes, except that an empty body is one full row, labelled `+ add`. One click fills an empty place; §3 asks for a double click, which also works.
+
+## Verification
+
+Everything below was run on 2026-12-29 on one computer: MacBook Air M1, 16 GB, macOS 26.4.1, Qt 6.8.3, SuperCollider 3.14.1, output to BlackHole 2ch at 48 kHz.
+
+### Passed
+
+| Requirement (§10, §11) | How it was checked |
+|---|---|
+| Acceptance traces | `acceptance/check.py`: all four pass. The files in `acceptance/` are unchanged |
+| Parser and renderer | `test_core`; `test_ui` checks hit testing at 0.5×, 1× and 2×, and text fit at 100% and 150% |
+| Rhythm transfer | `test_runtime` for exact ticks. `test_ui` in the real window by drag, by keyboard and by single clicks. `test_sound_ui` with scsynth, by drag |
+| Incomplete edits, scope, evaluation | `test_core`, `test_runtime`, `test_ui` |
+| Time | `test_runtime`: a million ticks, tempo changes, stalls, clock jumps |
+| Mutation | `test_runtime`; `test_ui` for freeze and undo |
+| OSC | `test_osc`, against byte fixtures and a fake server |
+| Real server, Stop | `test_integration`: each voice, no leaks, Stop before onset, killed server, Panic, offline render |
+| Persistence, crash recovery | `test_runtime`, `test_ui` |
+| Accessibility | `test_ui`: the tree, values, errors and actions, keyboard only, single clicks |
+| Example B from the chooser, tear off, reuse, save, reopen | `test_ui` |
+| An added instrument | The example in `docs/instruments.md`, compiled and played by `test_sound_ui` with `TOTEMS_TEST_INSTRUMENT` set to its manifest |
+| Clean build | dev, from an empty folder. release and headless built and passed their tests earlier the same day |
+| Packaged app | Starts with no use of the Qt folder, starts scsynth, and closes it when terminated |
+| Acid demo | `test_ui`: the pattern itself. `test_sound_ui`: the first thirteen bars through scsynth, every part heard by the server, none late or dropped. `render` (`build/dev/tests/render PROJECT TICKS OUT.wav [ROOT]`) for levels and tuning |
+| Moving around | `test_ui`: zoom buttons, fit, the map, dragging the canvas |
+| Interface aids | `test_ui`: values, steps, hover hints, `+ add`, buttons beside the selection, places lit during a drag, top bar at 960 × 600 |
+
+### Soak
+
+These figures are from **before** the interface was made more visual on 2026-12-29. The ten-minute run has not been repeated since. See *Drawing speed after the visual changes* below.
+
+Ten minutes with scsynth, 120 BPM, 8 ticks per beat, 16 armed roots, about 2,080 visible nodes, with continuous pan, zoom, subtree moves and undo.
+
+~~~text
+scsynth, 600 s, cocoa, screen 60 Hz x2
+load average 9.9 on 8 cores
+nodes 2144, visible at start 2080, armed roots 16, subtree moves 916 of 916 drags, each then undone
+frames 36628   input and paint: median 10.01 ms, p99 16.68 ms, max 30.89 ms
+paint alone: median 8.07 ms, p99 14.75 ms   frame interval: median 16.10 ms, p99 27.56 ms, max 70.68 ms
+ticks 9600, dispatch: median 0.064 ms, p99 0.136 ms, max 1.800 ms, least lead 53.3 ms of 60
+ticks omitted 0, notes dropped 0, server late messages 0, peak voices 10, voices after stop 0
+memory MB: 150 169 174 164 164 164 164 164 164 164 164 164 164 164 164 164 164 164 164 164 164 164 164 164 164 162 162 162 161 161 162 162 162 162 162 162 163 162 162 162 163
+PASSED
+~~~
+
+- The screen was locked while this ran, so frame times cover input and painting but not the display itself.
+- The computer was busy: `coreaudiod` was using about 3.5 cores, and Low Power Mode was on.
+- An earlier run failed, with a 121 ms p99 frame and 87 skipped ticks. Two things have changed since. Totems now asks macOS not to throttle it while playing, and the harness was corrected. Throttling is the likely cause but was not proven.
+
+### Drawing speed after the visual changes
+
+Runs of 25 seconds of the same soak, old and new sources built alike and run one after the other. Low Power Mode was on, the screen was awake and other programs were running. The new version came first in the pair.
+
+| | Input and paint, median | p99 | Frame interval p99 |
+|---|---|---|---|
+| New | 15.1 ms | 27.4 ms | 45.4 ms |
+| Old | 16.2 ms | 29.5 ms | 49.2 ms |
+
+- **Both miss the 33 ms p99 frame target** in these conditions. Results varied by about a third between runs, so treat the two as level.
+- No ticks were omitted in any run. One earlier 25-second run of the new version reported 2 late messages at the server; the later ones reported none.
+- The map and zoom buttons came later and add about 1 ms to a median frame (14-second runs with and without them, `TOTEMS_SOAK_BARE=1` hides them). With Chrome also busy, a 25-second run had a 66.5 ms p99 interval and 1 late message at the server.
+- To settle it, run `build/dev/tests/soak 600` with other programs closed and Low Power Mode off.
+
+### Not verified
+
+| Check | Why |
+|---|---|
+| Sound by ear through speakers | Tests used a silent virtual output. The offline render shows correct levels, finite samples and silent tails |
+| Output latency | Needs a loopback measurement. Known parts are 60 ms of lookahead and a 5 ms limiter window, plus the device's buffers |
+| VoiceOver | The accessible tree is tested, but not with a real screen reader |
+| File dialogs, instrument import dialog, trackpad pinch | Not automated. The code behind saving, opening and instrument loading is tested |
+| Unplugging the output device while playing | Not tried. A killed server is tested |
+| Intel Mac, macOS 13 | Not available |
+| Windows 11 with MSVC, Linux | Not available, never compiled there |
+| Notarised distribution | The packaged app is signed only for the Mac that built it |
+
+### Known limitations
+
+- If Totems is killed outright or crashes, its scsynth keeps running silently until you end it. Normal quitting and termination close it.
+- The first zoomed-out view of a very large project can show small text; 0.1× is the smallest zoom.

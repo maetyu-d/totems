@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "key": "kick",
+  "def": "totems_kick_v1",
+  "file": "totems_kick_v1.scsyndef",
+  "maxLifetimeSec": 9,
+  "controls": {
+    "freq": [48, 20, 200, "Hz"],
+    "amp": [0.6, 0, 1, "linear"],
+    "dur": [0.35, 0.01, 8, "s"],
+    "pan": [0, -1, 1, "bipolar"],
+    "punch": [0.6, 0, 1, "ratio"]
+  }
+}

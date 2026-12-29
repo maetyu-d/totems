@@ -1,0 +1,348 @@
+{
+    "allowEdits": false,
+    "bpm": 120,
+    "instruments": [
+        {
+            "def": "totems_pulse_v1",
+            "key": "pulse"
+        },
+        {
+            "def": "totems_sine_v1",
+            "key": "sine"
+        }
+    ],
+    "nodes": {
+        "0653ea3c-476e-5213-942a-1c98a90240d2": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "400"
+        },
+        "09faae33-e34a-5826-abb0-37e543d515fa": {
+            "children": [
+                "49d4c4b3-7a1d-5fe1-a3ad-fead44e7b4aa"
+            ],
+            "tag": "form",
+            "value": "when"
+        },
+        "0a07e7e3-cfb7-5b35-a1d9-5fad72bc2468": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "440"
+        },
+        "0cc757ca-cb3c-5683-9de2-0f29bdcb06f2": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "0.11"
+        },
+        "0de2923a-7f14-5c11-a1fb-c9c1a62692fc": {
+            "children": [
+                "71cc10e5-af9a-597f-8759-92094949cb2c",
+                "53dbf0ff-2b9a-5e65-8f59-8ef8c0bff111",
+                "23ef8d51-865f-5715-a3fd-0266dc7a2e96",
+                "cac25e4f-47f8-54ad-b2e4-53f1c1610fdc",
+                "0a07e7e3-cfb7-5b35-a1d9-5fad72bc2468"
+            ],
+            "tag": "form",
+            "value": "list"
+        },
+        "0de744e7-6d2e-50b0-82e7-07537a88a9a0": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "0.45"
+        },
+        "11b407fb-a2dd-5727-9eb5-6e7349f1c9a2": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "0.08"
+        },
+        "1413f79c-28fd-580e-98be-5959018318cf": {
+            "children": [
+                "11b407fb-a2dd-5727-9eb5-6e7349f1c9a2"
+            ],
+            "tag": "control",
+            "value": "amp"
+        },
+        "1c243a92-6359-5f12-a249-e775fabe409b": {
+            "children": [
+                "09faae33-e34a-5826-abb0-37e543d515fa"
+            ],
+            "tag": "form",
+            "value": "run"
+        },
+        "2085c791-7a37-5059-b8d7-7c64b5ca1980": {
+            "children": [
+            ],
+            "tag": "reference",
+            "value": "clock"
+        },
+        "23ef8d51-865f-5715-a3fd-0266dc7a2e96": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "220"
+        },
+        "24166aab-4a7f-528c-9f3b-49dcc427d8b2": {
+            "children": [
+            ],
+            "tag": "reference",
+            "value": "clock"
+        },
+        "3be4f2e4-41a8-5679-9af9-479b5498609a": {
+            "children": [
+                "9d3c8e23-bd88-50fe-b4a0-1173c97b3eed"
+            ],
+            "tag": "control",
+            "value": "freq"
+        },
+        "3df433be-02c6-52a6-b0f5-9b1776e3eac3": {
+            "children": [
+                "2085c791-7a37-5059-b8d7-7c64b5ca1980",
+                "ae8ab8ca-7732-5367-81c0-db8419b2ec33"
+            ],
+            "tag": "form",
+            "value": "zmod"
+        },
+        "40e84c10-f63e-5912-96a7-12fe9f19ab0d": {
+            "children": [
+            ],
+            "tag": "reference",
+            "value": "clock"
+        },
+        "49d4c4b3-7a1d-5fe1-a3ad-fead44e7b4aa": {
+            "children": [
+                "40e84c10-f63e-5912-96a7-12fe9f19ab0d",
+                "7595ad74-df77-5224-bfd7-cc537e8aa38c"
+            ],
+            "tag": "form",
+            "value": "zmod"
+        },
+        "53dbf0ff-2b9a-5e65-8f59-8ef8c0bff111": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "165"
+        },
+        "5428f0c0-4bb8-5d4e-8540-900264ebc063": {
+            "children": [
+                "93e8f5a5-a261-5b42-b876-7b5503ecc4f3"
+            ],
+            "tag": "control",
+            "value": "freq"
+        },
+        "54b408e6-4c23-524a-97cd-6991a9e4ecf0": {
+            "children": [
+            ],
+            "tag": "instrument",
+            "value": "pulse"
+        },
+        "5ea3457e-8efc-59c1-a637-7a12b0b36ed8": {
+            "children": [
+                "0cc757ca-cb3c-5683-9de2-0f29bdcb06f2"
+            ],
+            "tag": "control",
+            "value": "dur"
+        },
+        "71313da1-3e08-5ff2-b84c-bc37bc63f9b1": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "3"
+        },
+        "71cc10e5-af9a-597f-8759-92094949cb2c": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "110"
+        },
+        "7215c1da-9b43-50cf-a9ae-017a3f1ce477": {
+            "children": [
+            ],
+            "tag": "reference",
+            "value": "clock"
+        },
+        "7595ad74-df77-5224-bfd7-cc537e8aa38c": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "3"
+        },
+        "77ed90c8-5361-5766-b505-b318f8a3c583": {
+            "children": [
+                "0653ea3c-476e-5213-942a-1c98a90240d2",
+                "7a1d7578-6ada-5c78-b3f0-dd7f855e41df",
+                "8780b42c-b36f-5ed5-9ec2-58240f28d0c2"
+            ],
+            "tag": "form",
+            "value": "list"
+        },
+        "79e563ec-073b-59ec-b165-6a1180897612": {
+            "children": [
+                "cf356401-05e2-5270-a5de-bbb30a956eae"
+            ],
+            "tag": "form",
+            "value": "when"
+        },
+        "7a1d7578-6ada-5c78-b3f0-dd7f855e41df": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "900"
+        },
+        "7adfaef8-0c12-5ae6-9748-8a03b94d494a": {
+            "children": [
+                "c280c2a4-2ab4-5860-ae57-60f1f0582f96",
+                "79e563ec-073b-59ec-b165-6a1180897612"
+            ],
+            "tag": "form",
+            "value": "run"
+        },
+        "8780b42c-b36f-5ed5-9ec2-58240f28d0c2": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "1800"
+        },
+        "9012a5ca-a000-55cc-b0fd-5cf5307f062c": {
+            "children": [
+                "54b408e6-4c23-524a-97cd-6991a9e4ecf0",
+                "3be4f2e4-41a8-5679-9af9-479b5498609a",
+                "1413f79c-28fd-580e-98be-5959018318cf",
+                "5ea3457e-8efc-59c1-a637-7a12b0b36ed8"
+            ],
+            "tag": "form",
+            "value": "play"
+        },
+        "93e8f5a5-a261-5b42-b876-7b5503ecc4f3": {
+            "children": [
+                "0de2923a-7f14-5c11-a1fb-c9c1a62692fc"
+            ],
+            "tag": "form",
+            "value": "cycle"
+        },
+        "9946020d-3638-5506-8b3d-19412e7187cd": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "0.24"
+        },
+        "9d3c8e23-bd88-50fe-b4a0-1173c97b3eed": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "220"
+        },
+        "ae8ab8ca-7732-5367-81c0-db8419b2ec33": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "4"
+        },
+        "c280c2a4-2ab4-5860-ae57-60f1f0582f96": {
+            "children": [
+                "3df433be-02c6-52a6-b0f5-9b1776e3eac3",
+                "9012a5ca-a000-55cc-b0fd-5cf5307f062c"
+            ],
+            "tag": "form",
+            "value": "when"
+        },
+        "cac25e4f-47f8-54ad-b2e4-53f1c1610fdc": {
+            "children": [
+            ],
+            "tag": "number",
+            "value": "330"
+        },
+        "cf356401-05e2-5270-a5de-bbb30a956eae": {
+            "children": [
+                "7215c1da-9b43-50cf-a9ae-017a3f1ce477",
+                "71313da1-3e08-5ff2-b84c-bc37bc63f9b1"
+            ],
+            "tag": "form",
+            "value": "zmod"
+        },
+        "e0527d41-b081-5919-a7bc-8f26ea736594": {
+            "children": [
+            ],
+            "tag": "instrument",
+            "value": "sine"
+        },
+        "f7fa0f8c-b6d4-5406-b723-98c80b1ceafb": {
+            "children": [
+                "e0527d41-b081-5919-a7bc-8f26ea736594",
+                "5428f0c0-4bb8-5d4e-8540-900264ebc063",
+                "f9cca075-f7be-5d86-badf-b3458172b4cd"
+            ],
+            "tag": "form",
+            "value": "play"
+        },
+        "f9cca075-f7be-5d86-badf-b3458172b4cd": {
+            "children": [
+                "9946020d-3638-5506-8b3d-19412e7187cd"
+            ],
+            "tag": "control",
+            "value": "dur"
+        }
+    },
+    "projectId": "0c466f39-48b2-5200-a7f9-50b8a2632999",
+    "recovery": null,
+    "roots": [
+        {
+            "armed": true,
+            "id": "7adfaef8-0c12-5ae6-9748-8a03b94d494a",
+            "x": 0,
+            "y": 0
+        },
+        {
+            "armed": false,
+            "id": "1c243a92-6359-5f12-a249-e775fabe409b",
+            "x": 330,
+            "y": 0
+        },
+        {
+            "armed": false,
+            "id": "f7fa0f8c-b6d4-5406-b723-98c80b1ceafb",
+            "x": 640,
+            "y": 0
+        },
+        {
+            "armed": false,
+            "id": "77ed90c8-5361-5766-b505-b318f8a3c583",
+            "x": 640,
+            "y": 420
+        },
+        {
+            "armed": false,
+            "id": "0de744e7-6d2e-50b0-82e7-07537a88a9a0",
+            "x": 800,
+            "y": 420
+        },
+        {
+            "armed": false,
+            "id": "24166aab-4a7f-528c-9f3b-49dcc427d8b2",
+            "x": 800,
+            "y": 474
+        }
+    ],
+    "schema": 1,
+    "seed": "1",
+    "tpb": 4,
+    "view": {
+        "collapsed": [
+        ],
+        "panX": 0,
+        "panY": 0,
+        "zOrder": [
+            "7adfaef8-0c12-5ae6-9748-8a03b94d494a",
+            "1c243a92-6359-5f12-a249-e775fabe409b",
+            "f7fa0f8c-b6d4-5406-b723-98c80b1ceafb",
+            "77ed90c8-5361-5766-b505-b318f8a3c583",
+            "0de744e7-6d2e-50b0-82e7-07537a88a9a0",
+            "24166aab-4a7f-528c-9f3b-49dcc427d8b2"
+        ],
+        "zoom": 1
+    }
+}
