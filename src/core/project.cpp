@@ -53,12 +53,19 @@ QJsonObject encode(const Project &p, bool nested) {
     for (const NodeId &id : p.view.zOrder) if (d.rootIndex(id) >= 0 && !listed.contains(id)) { order << idText(id); listed.insert(id); }
     for (const Root &r : d.roots) if (!listed.contains(r.id)) order << idText(r.id);
     for (const NodeId &id : p.view.collapsed) if (d.at(id).tag == Tag::Form && d.has(id)) collapsed << idText(id);
+    QJsonObject view{{QStringLiteral("zoom"), p.view.zoom}, {QStringLiteral("panX"), p.view.panX}, {QStringLiteral("panY"), p.view.panY},
+                     {QStringLiteral("zOrder"), order}, {QStringLiteral("collapsed"), collapsed}};
+    // How pieces look, and nothing else. Left out when there is nothing to say.
+    QJsonObject origin, wear;
+    for (auto it = p.view.origin.cbegin(); it != p.view.origin.cend(); ++it) if (d.has(it.key())) origin.insert(idText(it.key()), *it);
+    for (auto it = p.view.wear.cbegin(); it != p.view.wear.cend(); ++it) if (d.has(it.key())) wear.insert(idText(it.key()), *it);
+    if (!origin.isEmpty()) view.insert(QStringLiteral("origin"), origin);
+    if (!wear.isEmpty()) view.insert(QStringLiteral("wear"), wear);
     QJsonObject o{
         {QStringLiteral("schema"), 1}, {QStringLiteral("projectId"), idText(d.projectId)}, {QStringLiteral("seed"), QString::number(d.seed)},
         {QStringLiteral("bpm"), d.bpm}, {QStringLiteral("tpb"), d.tpb}, {QStringLiteral("roots"), roots}, {QStringLiteral("nodes"), nodes},
         {QStringLiteral("instruments"), instruments}, {QStringLiteral("allowEdits"), d.allowEdits},
-        {QStringLiteral("view"), QJsonObject{{QStringLiteral("zoom"), p.view.zoom}, {QStringLiteral("panX"), p.view.panX}, {QStringLiteral("panY"), p.view.panY},
-                                             {QStringLiteral("zOrder"), order}, {QStringLiteral("collapsed"), collapsed}}},
+        {QStringLiteral("view"), view},
         {QStringLiteral("recovery"), QJsonValue::Null}};
     if (!nested && p.recovery) {
         Project r{*p.recovery, p.view, p.instruments, {}};
@@ -212,6 +219,10 @@ Project decode(const QJsonObject &o, bool nested) {
         if (!readId(v.toString(), &id) || d.at(id).tag != Tag::Form || !d.has(id)) bad(QStringLiteral("collapsed refers to a missing form"));
         p.view.collapsed.insert(id);
     }
+    // Only for looks, so anything unknown here is passed over.
+    const QJsonObject origin = view[u"origin"].toObject(), wear = view[u"wear"].toObject();
+    for (auto it = origin.begin(); it != origin.end(); ++it) { NodeId id; if (readId(it.key(), &id) && d.has(id) && it.value().toString().size() <= 32) p.view.origin.insert(id, it.value().toString()); }
+    for (auto it = wear.begin(); it != wear.end(); ++it) { NodeId id; if (readId(it.key(), &id) && d.has(id)) p.view.wear.insert(id, std::clamp(it.value().toInt(), 0, limits::wear)); }
     const QJsonValue rec = o[u"recovery"];
     if (rec.isObject() && !nested) p.recovery = decode(rec.toObject(), true).doc;
     else if (!rec.isNull()) bad(QStringLiteral("Bad recovery data"));

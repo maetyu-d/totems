@@ -72,6 +72,8 @@ Canvas::Canvas(Performance *p, QWidget *parent) : QWidget(parent), perf_(p), met
     setAttribute(Qt::WA_OpaquePaintEvent);
     setAccessibleName(QStringLiteral("Totems canvas"));
     setMinimumSize(320, 240);
+    dawn_.setInterval(16);
+    connect(&dawn_, &QTimer::timeout, this, &Canvas::dawnStep);
     chooser_ = new Chooser(this);
     nav_ = new Navigator(this);
     chooser_->raise();
@@ -86,6 +88,7 @@ Canvas::Canvas(Performance *p, QWidget *parent) : QWidget(parent), perf_(p), met
     connect(perf_, &Performance::cue, this, &Canvas::onCue);
     connect(perf_, &Performance::transport, this, [this] {
         if (perf_->running() || perf_->starting()) return;
+        rest();
         if (!flights_.isEmpty() || !rings_.isEmpty()) { flights_.clear(); rings_.clear(); update(); }
         if (tick_ >= 0) { tick_ = -1; update(); }
         if (flash_.isEmpty() && counts_.isEmpty() && live_.isEmpty() && watched_.isEmpty()) return;
@@ -139,6 +142,8 @@ const Box *Canvas::box(const NodeId &id) const {
 
 void Canvas::refresh() {
     const Document &d = doc();
+    remember(shown_, d);
+    stale_ = true;
     if (layouts_.removeIf([&](auto it) { return !d.root(it.key()) || !shown_.sameTree(d, it.key()); }))
         for (const NodeId &id : std::as_const(crossing_)) layouts_.remove(id);
     restack();
@@ -189,6 +194,9 @@ void Canvas::projectLoaded(const ViewState &v, bool fit) {
     cancel();
     layouts_.clear();
     view = v;
+    shown_ = {};                                           // another project: nothing in it has been moved or worked on yet
+    wornAt_.clear();
+    rest();
     selected_ = {};
     refresh();
     if (fit) frame(true);
@@ -200,11 +208,12 @@ void Canvas::setTextScale(double s) {
     textScale_ = std::clamp(s, 0.75, 2.0);
     metrics_ = std::make_unique<Metrics>(textScale_);
     layouts_.clear();
+    stale_ = true;
     restack();
     update();
 }
 void Canvas::setMonochrome(bool on) { mono_ = on; chooser_->mono = on; update(); }
-void Canvas::setReducedMotion(bool on) { slide_ = {}; parts_.clear(); calm_ = on; flights_.clear(); rings_.clear(); for (auto &l : lit_) l.clear(); counts_.clear(); flash_.clear(); strikes_.clear(); update(); }
+void Canvas::setReducedMotion(bool on) { stale_ = true; slide_ = {}; parts_.clear(); calm_ = on; flights_.clear(); rings_.clear(); for (auto &l : lit_) l.clear(); counts_.clear(); flash_.clear(); strikes_.clear(); update(); }
 
 void Canvas::setHelpers(bool on) { helpers_ = on; placeNavigator(); over_ = overMark_ = {}; overQuick_.clear(); update(); }
 
@@ -416,7 +425,7 @@ std::vector<Canvas::Ground> Canvas::ground() const {
 }
 
 // Flat colours only, and all of it darker than any block, so that the score stays the brightest thing on the canvas.
-void Canvas::paintLand(QPainter &p) const {
+void Canvas::paintLand(QPainter &p, const Light *light) const {
     const QRect all = clip_.boundingRect();
     const auto tone = [this](int r, int g, int b) { const int grey = qGray(r, g, b); return mono_ ? QColor(grey, grey, grey) : QColor(r, g, b); };
     // Two ranges of mesas, flat on top with stepped shoulders. The further they are, the less they follow the view.
@@ -437,12 +446,12 @@ void Canvas::paintLand(QPainter &p) const {
             }
         }
     };
-    range(0.12, 0.66, 460, 250, 77, tone(14, 17, 22), tone(24, 29, 37));
-    range(0.3, 0.86, 620, 200, 4242, tone(20, 20, 23), tone(34, 33, 36));
+    range(0.12, 0.66, 460, 250, 77, light ? light->far : tone(14, 17, 22), light ? mix(light->far, light->low, 90) : tone(24, 29, 37));
+    range(0.3, 0.86, 620, 200, 4242, light ? light->near : tone(20, 20, 23), light ? mix(light->near, light->low, 80) : tone(34, 33, 36));
     // The ground, in beds that grow darker with depth.
-    const QColor beds[] = {tone(46, 34, 25), tone(37, 27, 20), tone(29, 21, 16)};
+    const QColor beds[] = {light ? light->bed : tone(46, 34, 25), light ? mix(light->bed, Qt::black, 50) : tone(37, 27, 20), light ? mix(light->bed, Qt::black, 95) : tone(29, 21, 16)};
     const double deep[] = {0, 46, 150};
-    const QColor turf = tone(104, 78, 50), cliff = tone(20, 15, 12);
+    const QColor turf = light ? light->turf : tone(104, 78, 50), cliff = light ? mix(light->bed, Qt::black, 130) : tone(20, 15, 12);
     const int lip = std::max(2, int(std::lround(4 * view.zoom)));
     const std::vector<Ground> land = ground();
     for (size_t i = 0; i < land.size(); ++i) {
@@ -461,7 +470,7 @@ void Canvas::paintLand(QPainter &p) const {
             p.fillRect(QRect(right - lip, top + lip, lip, std::max(0, foot - top - lip)), cliff);
         }
     }
-    paintRoots(p);
+    if (!light) paintRoots(p);
 }
 
 // ---- Between totems -------------------------------------------------------------------------------------------
@@ -623,6 +632,7 @@ void Canvas::land(const NodeId &a, const NodeId &b) {
 }
 
 // Stone, a step wider than what stands on it. It comes up with the totem.
+static QColor lightened(const QColor &by, bool mono) { const QColor c = mono ? QColor(128, 128, 128) : QColor(136, 128, 118); return QColor(c.red() * by.red() / 255, c.green() * by.green() / 255, c.blue() * by.blue() / 255); }
 void Canvas::paintPlinth(QPainter &p, const Root &r, const QRectF &totem) const {
     const bool rider = !r.on.isNull();
     double up = rider ? 1 : 0;
@@ -630,13 +640,13 @@ void Canvas::paintPlinth(QPainter &p, const Root &r, const QRectF &totem) const 
     if (!relief_ || up <= 0) return;
     if (rider) {                                           // a collar, joining it to the one beneath
         const QRect at = px(QRectF(totem.left() - 5, totem.bottom(), totem.width() + 10, kCollar));
-        const QColor stone = mono_ ? QColor(76, 76, 76) : QColor(80, 76, 71);
+        const QColor stone = carved() ? faceOf(0, 5, false) : mono_ ? QColor(76, 76, 76) : QColor(80, 76, 71);
         p.fillRect(at, stone);
         if (const int e = std::min(edge(), at.height() / 3); e > 0) carve(p, at, e, e, stone);
         return;
     }
     const double out = kApron * up, tall = kPlinth * up;
-    const QColor stone = mono_ ? QColor(92, 92, 92) : QColor(96, 92, 86);
+    const QColor stone = carved() ? lightened(tint_, mono_) : mono_ ? QColor(92, 92, 92) : QColor(96, 92, 86);
     const QRect base = px(QRectF(totem.left() - out, totem.bottom() + kPlinth - tall, totem.width() + 2 * out, tall));
     if (base.height() < 1) return;
     p.fillRect(base, stone);
@@ -664,6 +674,7 @@ static void carve(QPainter &p, const QRect &r, int e, int foot, const QColor &fi
 }
 
 void Canvas::paintBoxes(QPainter &p, const Document &d, const RootLayout &l, QPointF o, double alpha, const NodeId &ghost, bool dim, int from, int depth, bool loose) const {
+    if (carved()) return paintCarved(p, d, l, o, alpha, ghost, dim, from, depth);
     p.save();
     p.setOpacity(alpha);
     const QRect near = clip_.boundingRect();
@@ -812,7 +823,7 @@ void Canvas::paintSteps(QPainter &p, const Box &b, const QRect &r, const Look &k
 std::vector<Canvas::Lift> Canvas::liftsOf(const Root &r, const RootLayout &l) const {
     std::vector<Lift> out;
     const bool held = (mode_ == Mode::Drag || mode_ == Mode::Pickup) && !copy_ && doc().rootOf(carried_) == r.id;   // nothing moves under a hand
-    if (!relief_ || calm_ || !r.armed || tick_ < 0 || held || sliding(r.id)) return out;
+    if (!relief_ || carved() || calm_ || !r.armed || tick_ < 0 || held || sliding(r.id)) return out;
     QHash<int, double> up;
     for (const Box &b : l.boxes) if (b.stepped && !b.collapsed) {
         const Node &n = doc().at(b.id);
@@ -834,7 +845,7 @@ std::vector<Canvas::Lift> Canvas::liftsOf(const Root &r, const RootLayout &l) co
 
 void Canvas::paintRoot(QPainter &p, const Root &r, const RootLayout &l, bool loose) const {
     const QPointF o(r.x, r.y);
-    const QRectF extent = QRectF(px(l.bounds().translated(o).adjusted(-30, -26, 160, 34)));
+    const QRectF extent = QRectF(px(l.bounds().translated(o).adjusted(-60, -26, 160, 34)));
     if (!clip_.intersects(extent.toRect()) && !sliding(r.id)) return;
     const bool lifted = (mode_ == Mode::Drag || mode_ == Mode::Pickup) && !copy_;
     // What is not in play sits back, until it is the piece being worked on.
@@ -847,7 +858,8 @@ void Canvas::paintRoot(QPainter &p, const Root &r, const RootLayout &l, bool loo
     }
     if (piece >= 0) {                                      // still falling, towards the socket it will fill
         const Box &b = l.boxes[size_t(piece)];
-        if (b.parent >= 0) p.fillRect(px(b.rect.translated(o)), mix(lookOf(l.boxes[size_t(b.parent)], doc().at(l.boxes[size_t(b.parent)].id), mono_).fill, Qt::black, 150));
+        if (carved()) { if (b.parent >= 0) p.fillRect(px(b.rect.translated(o)), QColor(24, 17, 12)); }
+        else if (b.parent >= 0) p.fillRect(px(b.rect.translated(o)), mix(lookOf(l.boxes[size_t(b.parent)], doc().at(l.boxes[size_t(b.parent)].id), mono_).fill, Qt::black, 150));
         const double left = 1 - slid_ * slid_ / (kFall * kFall);
         paintBoxes(p, doc(), l, o + slide_.from * left, 1, {}, dim, piece, int(std::lround(2 * kHeld * left * view.zoom)) + (piece ? 0 : slab(up)));
     }
@@ -859,6 +871,14 @@ void Canvas::paintRoot(QPainter &p, const Root &r, const RootLayout &l, bool loo
         const double out = (f.under + f.own) / view.zoom;
         paintBoxes(p, doc(), l, o - QPointF(out, out), 1, {}, dim, f.from, f.own);
     }
+    if (carved()) return;                                  // its marks go over the kept picture
+    paintMarks(p, r, l, lifts);
+}
+
+// What is said about a totem rather than carved in it.
+void Canvas::paintMarks(QPainter &p, const Root &r, const RootLayout &l, const std::vector<Lift> &lifts) const {
+    const QPointF o(r.x, r.y);
+    if (!clip_.intersects(px(l.bounds().translated(o).adjusted(-60, -26, 160, 34)))) return;
     const auto riseOf = [&](int i) { int s = 0; for (const Lift &f : lifts) if (i >= f.from && i < f.to) s += f.own; return QPoint(-s, -s); };
 
     p.setRenderHint(QPainter::Antialiasing);
@@ -913,12 +933,12 @@ void Canvas::paintRoot(QPainter &p, const Root &r, const RootLayout &l, bool loo
         }
         if (b.stepped && !b.collapsed && r.armed && !calm_ && tick_ >= 0) {      // the item being read
             const Node &n = doc().at(b.id);
-            if (const int k = l.find(n.children.value(tick_ / b.hold % n.children.size())); k >= 0) {
+            if (const int k = l.find(n.children.value(tick_ / b.hold % n.children.size())); k >= 0 && !(carved() && ridge(doc(), l, k))) {
                 const QRect h = px(l.boxes[size_t(k)].header.translated(o)).translated(riseOf(k));
                 p.fillRect(QRect(h.x() - 1, h.y(), std::max(4, int(5 * view.zoom)), h.height()), Qt::white);
             }
         }
-        if (!calm_ && flash_.contains(b.id) && b.tag == Tag::Form) {
+        if (!calm_ && !carved() && flash_.contains(b.id) && b.tag == Tag::Form) {
             const QRect h = px(b.header.translated(o)).translated(riseOf(int(i)));
             p.fillRect(QRect(h.x(), h.y(), h.width(), std::max(3, int(3 * view.zoom))), Qt::white);
         }
@@ -1197,8 +1217,9 @@ void Canvas::paintEvent(QPaintEvent *e) {
     QPainter p(this);
     clip_ = e->region();
     p.fillRect(e->rect(), kCanvas);
-    if (relief_) paintLand(p);
-    for (const NodeId &id : std::as_const(view.zOrder))
+    if (carved()) paintScene(p);
+    else if (relief_) paintLand(p);
+    if (!carved()) for (const NodeId &id : std::as_const(view.zOrder))
         if (const Root *r = doc().root(id)) {
             if (const auto moved = handled(id)) paintRoot(p, *r, *moved, true);
             else paintRoot(p, *r, layoutOf(id), false);
@@ -1248,7 +1269,7 @@ QRegion Canvas::movingParts(qint64 tick) const {
             if (b.cells > 1) add(QRectF(b.rect.x(), b.rect.bottom() - metrics_->lip - 2, b.rect.width(), metrics_->lip + 2));
             if (!b.stepped) continue;
             const Node &n = doc().at(b.id);
-            if (const int k = l.find(n.children.value(tick / b.hold % n.children.size())); k >= 0) add(l.boxes[size_t(k)].rect);
+            if (const int k = l.find(n.children.value(tick / b.hold % n.children.size())); k >= 0) add(across(l, l.boxes[size_t(k)].rect));
         }
     }
     return out;
@@ -1262,7 +1283,7 @@ QRegion Canvas::struckParts() const {
         const Root *r = doc().root(root);
         const Box *b = r ? box(id) : nullptr;
         if (!b) return;
-        out += screenRectOf(root, b->rect).toRect().adjusted(-room, -room, 2, 2);
+        out += screenRectOf(root, across(layoutOf(root), b->rect)).toRect().adjusted(-room, -room, 2 + room, 2 + room);
         if (id == root) out += px(layoutOf(root).mark(*metrics_).translated(r->x, r->y)).adjusted(-2, -2, 2, 2);
     };
     // A root shows a note only in its mark and its top edge.
@@ -1395,6 +1416,7 @@ void Canvas::settle() {
 
 void Canvas::onCue(const Report &r) {
     const qint64 until = realTime().steadyNs() + kFlashNs;
+    listen(r);
     bool dirty = false;
     if (tick_ != qint64(r.tick) && !calm_) update(gathered(movingParts(tick_) + movingParts(qint64(r.tick)), rect()));
     const bool first = tick_ < 0;

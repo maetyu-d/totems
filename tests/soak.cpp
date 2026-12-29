@@ -38,6 +38,7 @@ int main(int argc, char **argv) {
     QTemporaryDir settings;                               // never the real preferences
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
+    const bool still = qEnvironmentVariableIsSet("TOTEMS_STILL");
     const int seconds = argc > 1 ? atoi(argv[1]) : 45;
     const bool simulate = argc > 2;
     QApplication::setOrganizationName("TotemsTest");
@@ -59,6 +60,7 @@ int main(int argc, char **argv) {
         { QFile f(file); if (!f.open(QIODevice::WriteOnly)) return 2; f.write(saveProject(p)); }
         if (!w.openFile(file)) { printf("scene: %s\n", qPrintable(w.shownMessage())); return 2; }
         c->frame(true);
+        if (qEnvironmentVariableIsSet("TOTEMS_BLOCKS")) c->setCarved(false);
         if (qEnvironmentVariableIsSet("TOTEMS_FLAT")) c->setRelief(false);
         if (qEnvironmentVariableIsSet("TOTEMS_SOAK_BARE")) c->setHelpers(false);   // to see what the hints and map cost
         QStringList notices;
@@ -96,6 +98,7 @@ int main(int argc, char **argv) {
             if (t >= end || !w.perf.running()) { loop.quit(); return; }
             const double s = double(t - begin) / 1e9;
             // Pan and zoom never stop, except that a drag keeps its aim.
+            if (still) { work.push_back(1); peak = std::max(peak, w.perf.voices()); return; }      // only what playing itself repaints
             const int k = phase++ % 40;
             if (k == 28 && moves > undone) { c->trigger(QStringLiteral("undo")); ++undone; }      // keeps the scene the same size
             if (k == 0 || k >= 14) {

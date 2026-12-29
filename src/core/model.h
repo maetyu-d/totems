@@ -40,7 +40,7 @@ inline constexpr int nodes = 16384, depth = 64, armedRoots = 128, listItems = 25
 inline constexpr int visits = 4096, frames = 32, rootEvents = 32, rootEdits = 8;
 inline constexpr int tickEvents = 128, tickEdits = 32, arenaBytes = 256 * 1024;
 inline constexpr int voices = 64;
-inline constexpr int sharedDepth = 16, ahead = 1024;     // names worked out from other shared names
+inline constexpr int sharedDepth = 16, wear = 8, ahead = 1024;     // names worked out from other shared names
 inline constexpr double maxInteger = 9007199254740991.0;
 }
 
@@ -86,6 +86,8 @@ struct ViewState {
     double zoom = 1, panX = 0, panY = 0;
     QList<NodeId> zOrder;
     QSet<NodeId> collapsed;
+    QHash<NodeId, QString> origin;   // pieces made in a totem of another material, and which
+    QHash<NodeId, int> wear;         // how often a piece has been worked on
 };
 
 struct Diagnostic {

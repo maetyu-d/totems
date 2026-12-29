@@ -621,6 +621,7 @@ private Q_SLOTS:
     }
     void reliefIsOnlySkinDeep() {
         Ui u("1-first-gesture");
+        u.c->setCarved(false);                                       // the block look
         u.c->select({});
         const NodeId root = u.doc().roots[0].id, inner = u.at({0});
         const QRectF where = u.c->screenRect(inner);
@@ -639,8 +640,9 @@ private Q_SLOTS:
     }
     // Only what moves is repainted, so what is on the screen must stay what a whole repaint would give.
     void strikesRepaintWhatTheyMove() {
-        for (const char *name : {"1-first-gesture", "3-rotating-list", "4-acid"}) {
+        for (const auto &[name, carved] : {std::pair{"1-first-gesture", true}, {"3-rotating-list", true}, {"4-acid", true}, {"1-first-gesture", false}, {"4-acid", false}}) {
             Ui u(name);
+            u.c->setCarved(carved);
             u.c->select({});
             u.w->perf.setSimulate(true);
             u.w->perf.play();
@@ -662,6 +664,110 @@ private Q_SLOTS:
             }
             QVERIFY(moved > 5);
         }
+    }
+    void carvedTotemsAreReadable() {
+        // Words stand out from every material, however deep, at every hour, in colour and in grey, read or parked.
+        const auto lin = [](int v) { const double s = v / 255.0; return s <= 0.03928 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4); };
+        const auto light = [&](const QColor &c) { return 0.2126 * lin(c.red()) + 0.7152 * lin(c.green()) + 0.0722 * lin(c.blue()); };
+        const auto contrast = [&](const QColor &a, const QColor &b) { const double x = light(a), y = light(b); return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05); };
+        double worst = 21;
+        for (int r = 0; r < 256; r += 5) for (int g = 0; g < 256; g += 5) for (int b = 0; b < 256; b += 5) worst = std::min(worst, contrast({r, g, b}, Canvas::inkOn({r, g, b})));
+        QVERIFY2(worst >= 4, qPrintable(QString::number(worst)));
+        Ui u("1-first-gesture");
+        QVERIFY(u.c->carved());
+        // The paints differ in brightness, not only in hue, and so does each from its own words.
+        const QList<QColor> paints{u.c->paintOf(Tag::Control, ":freq", false), u.c->paintOf(Tag::Number, "0.5", false), u.c->paintOf(Tag::Number, "5", false), u.c->paintOf(Tag::Reference, "clock", false)};
+        for (int i = 0; i + 1 < paints.size(); ++i) QVERIFY2(contrast(paints[i], paints[i + 1]) >= 1.5, qPrintable(QStringLiteral("%1 and %2: %3").arg(paints[i].name(), paints[i + 1].name()).arg(contrast(paints[i], paints[i + 1]))));
+        // Every kind of panel has a paint of its own.
+        const QStringList kinds{"when", "zmod", "and", "+", "list", "play", "trade", "heard"};
+        for (int i = 0; i < kinds.size(); ++i) for (int j = 0; j < i; ++j) {
+            const QColor a = u.c->panelOf(Canvas::kindOf(kinds[i]), false, false), b = u.c->panelOf(Canvas::kindOf(kinds[j]), false, false);
+            QVERIFY2(std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue()) >= 90, qPrintable(kinds[i] + " and " + kinds[j]));
+        }
+        QCOMPARE(Canvas::kindOf("mod"), Canvas::kindOf("zmod"));
+        // The same places are aimed at whatever the look.
+        const NodeId play = u.at({0, 1});
+        const QRectF where = u.c->screenRect(play);
+        u.c->setCarved(false);
+        QCOMPARE(u.c->screenRect(play), where);
+        u.c->setCarved(true);
+        // Words go only when asked, and only from afar. What is said about a block stays.
+        u.c->select(play);
+        const QString said = u.c->statusText();
+        while (u.c->view.zoom > 0.4) u.c->zoomBy(0.8, QPointF(300, 300));
+        QVERIFY(!u.c->hushed());
+        u.c->setQuiet(true);
+        QVERIFY(u.c->hushed());
+        QCOMPARE(u.c->statusText(), said);
+        u.c->zoomBy(1 / u.c->view.zoom, QPointF(300, 300));
+        QVERIFY(!u.c->hushed());
+    }
+    void outlineFollowsTheNumbers() {
+        Ui u(nullptr);
+        u.load(docOf({"(run (play sine :freq (at (list 100 300 200) clock)))"}));
+        const auto widths = [&] { QList<double> w; const NodeId r = u.doc().roots[0].id; for (const Canvas::Band &b : u.c->outline(u.doc(), u.c->layoutOf(r), 0)) if (b.box >= 0) w << b.rect.width(); return w; };
+        const QList<double> w = widths();
+        QCOMPARE(w.size(), 3);
+        QVERIFY(w[0] < w[2] && w[2] < w[1]);
+        QVERIFY(w[0] < u.bounds(u.doc().roots[0].id).width() && w[1] > u.bounds(u.doc().roots[0].id).width());
+        // The bands cover the totem from head to foot, with no gap.
+        double y = 0;
+        for (const Canvas::Band &b : u.c->outline(u.doc(), u.c->layoutOf(u.doc().roots[0].id), 0)) { QCOMPARE(b.rect.top(), y); y = b.rect.bottom(); }
+        QCOMPARE(y, u.bounds(u.doc().roots[0].id).height());
+    }
+    void piecesKeepTheirMaterialAndWear() {
+        Ui u(nullptr);
+        Document d = docOf({"(run (play kick :amp (at (list 0.1 0.2) clock)))", "(run (play acid :freq (at (list 100 200 300) clock)))"});
+        d.roots[1].x = 520;
+        u.load(d);
+        const NodeId a = u.doc().roots[0].id, b = u.doc().roots[1].id, list = u.at({0, 1, 0, 0}, 1), item = u.at({0, 1, 0, 0, 1}, 1);
+        const auto of = [&](const NodeId &id) { return Canvas::materialName(u.c->materialOf(id, u.doc().rootOf(id))); };
+        QCOMPARE(of(a), "basalt");
+        QCOMPARE(of(b), "brass");
+        QCOMPARE(of(list), "brass");
+        const Registry reg = u.w->perf.session.registry();
+        const auto put = [&](const NodeId &what, const Place &at) { return u.w->perf.session.apply({"move", [=](Document &x) { return moveNode(x, reg, what, at); }}); };
+        const QString moved = put(list, Place::into(a));
+        QVERIFY2(moved.isEmpty(), qPrintable(moved));
+        QCOMPARE(u.doc().rootOf(list), a);
+        QCOMPARE(of(list), "brass");                                 // it shows where it came from
+        QCOMPARE(of(item), "brass");
+        QCOMPARE(of(a), "basalt");
+        // Worked on, and both are there after saving and opening again.
+        QVERIFY(u.c->setValue(item, "250"));
+        QCOMPARE(u.c->view.wear.value(item), 1);
+        QString why;
+        const Project again = loadProject(saveProject(u.w->perf.session.project(u.c->view)), &why).value_or(Project{});
+        QCOMPARE(again.view.origin.value(list), "brass");
+        QCOMPARE(again.view.wear.value(item), 1);
+        u.c->trigger("undo");
+        u.c->trigger("undo");
+        QCOMPARE(u.doc().rootOf(list), b);                           // home again, and nothing to tell
+        QVERIFY(!u.c->view.origin.contains(list) && !u.c->view.origin.contains(item));
+    }
+    void lightFollowsTheMusic() {
+        Ui u(nullptr);
+        u.load(docOf({"(run (play sine :amp 0.25 :dur 0.05) (play sine :amp 0.25 :dur 0.05) (play sine :amp 0.25 :dur 0.05) (play sine :amp 0.25 :dur 0.05))"}));
+        QCOMPARE(u.c->hour(), 0.0);
+        u.w->perf.play();
+        QTRY_VERIFY_WITH_TIMEOUT(u.c->hour() > 0.2, 6000);
+        QTRY_VERIFY_WITH_TIMEOUT(u.c->seenHour() > 0.15, 3000);      // and the picture keeps up
+        u.w->perf.stop();
+        QTRY_VERIFY(u.w->perf.stopped());
+        QTRY_COMPARE(u.c->hour(), 0.0);
+        QTRY_COMPARE(u.c->seenHour(), 0.0);
+        // Made a strip at a time, the picture is the same as one made in one go.
+        QTest::qWait(400);
+        const QImage strips = u.c->grab().toImage();
+        u.c->setCarved(false);
+        u.c->setCarved(true);
+        QCOMPARE(u.c->grab().toImage(), strips);
+        u.c->setReducedMotion(true);                                 // the sun stands still
+        u.w->perf.play();
+        QTRY_VERIFY_WITH_TIMEOUT(u.c->tick() >= 12, 6000);
+        QCOMPARE(u.c->hour(), 0.0);
+        u.w->perf.stop();
+        QTRY_VERIFY(u.w->perf.stopped());
     }
     void loudNotesPushFurther() {
         Ui u("1-first-gesture");

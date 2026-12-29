@@ -53,7 +53,26 @@ public:
     };
     const QList<Link> &links() const { return links_; }
     bool lit(const Link &l) const { return lit_[l.kind].contains(l.from); }
-    void setRelief(bool on) { relief_ = on; stood_.clear(); slide_ = {}; parts_.clear(); flights_.clear(); rings_.clear(); for (auto &l : lit_) l.clear(); update(); }
+    // The carved look, unless it is turned off or the blocks are flat.
+    bool carved() const { return relief_ && carved_; }
+    void setCarved(bool on) { carved_ = on; stale_ = true; strikes_.clear(); update(); placeNavigator(); }
+    void setQuiet(bool on) { quiet_ = on; update(); }    // words only up close
+    bool hushed() const;                           // no words are drawn at this distance
+    QColor toneOf(const NodeId &root) const;
+    int materialOf(const NodeId &id, const NodeId &root) const;
+    static int materialFor(const Document &, const NodeId &root);
+    static QString materialName(int);
+    static QColor inkOn(const QColor &);
+    QColor paintOf(Tag, const QString &value, bool dim) const;
+    static int kindOf(const QString &operation);   // which paint its panel has
+    QColor panelOf(int kind, bool inner, bool dim) const;
+    double seenHour() const { return seen_; }
+    QColor faceOf(int material, int depth, bool dim) const;
+    double hour() const { return hour_; }          // 0 dawn, 1 night
+    double sounding(const NodeId &play) const;     // 0 shut, 1 wide open
+    struct Band { QRectF rect; int box; };         // box: the number whose ridge this is, or -1
+    std::vector<Band> outline(const Document &, const RootLayout &, int from) const;
+    void setRelief(bool on) { stale_ = true; relief_ = on; stood_.clear(); slide_ = {}; parts_.clear(); flights_.clear(); rings_.clear(); for (auto &l : lit_) l.clear(); update(); }
     bool monochrome() const { return mono_; }
     void setReducedMotion(bool);
     QRectF extent() const;                         // everything on the canvas, in world coordinates
@@ -207,7 +226,41 @@ private:
     int edge() const;                              // pixels of light and shade round a block, 0 when flat or tiny
     int slab(double stood = 1) const;              // pixels of side showing under a whole totem
     bool rising() const;                           // some totem is on its way up or down
-    void paintLand(QPainter &) const;
+    struct Light { QColor top, low, far, near, turf, bed, tint; QPointF sun; double lean, reach, dark, night; };
+    Light light(double hour) const;
+    void listen(const Report &);                   // the hour follows how loud it is
+    void rest();
+    void dawn();                                   // bring the picture round to the hour, a strip at a time
+    void dawnStep();
+    void paintResting(QPainter &);                 // every totem, with nothing sounding
+    void remember(const Document &was, const Document &now);
+    QBrush grainOf(int material, const QColor &face) const;
+    static bool ridge(const Document &, const RootLayout &, int box);
+    void paintCarved(QPainter &, const Document &, const RootLayout &, QPointF origin, double alpha, const NodeId &ghost, bool dim, int from, int depth) const;
+    void paintSky(QPainter &, const Light &) const;
+    void paintShadows(QPainter &, const Light &) const;
+    void paintBackdrop(QPainter &, const Light &) const;
+    void paintScene(QPainter &);
+    void paintMarks(QPainter &, const Root &, const RootLayout &, const std::vector<Lift> &) const;
+    bool sounded_ = false;                            // drawing only what sounds, over that picture
+    bool resting_ = false;                         // drawing the picture that is kept, with nothing sounding
+    QRectF across(const RootLayout &, const QRectF &part) const;
+    static constexpr double kNight = 4.5;          // loudness of a beat at which it is night
+    bool carved_ = true, quiet_ = false;
+    double hour_ = 0, loud_ = 0, beatLoud_ = 0;
+    QColor tint_ = Qt::white;
+    double lean_ = 1;
+    QHash<NodeId, int> made_;                      // root -> material
+    QHash<NodeId, qint64> wornAt_;
+    mutable QHash<quint64, QBrush> grains_;
+    struct Scene { QSize size; double dpr = 0, zoom = 0, x = 0, y = 0; bool calm = false, mono = false, hushed = false; NodeId chosen, over, lifted; bool operator==(const Scene &) const = default; };
+    Scene scene_;
+    QPixmap backdrop_, still_, next_;              // sky and land; with totems; and the same in the coming light
+    double seen_ = 0, coming_ = 0;                 // the hours of still_ and next_
+    int strip_ = -1;                               // of next_, to be drawn next
+    QTimer dawn_;
+    bool stale_ = true;
+    void paintLand(QPainter &, const Light *light = nullptr) const;
     void paintPlinth(QPainter &, const Root &, const QRectF &totem) const;
     QHash<NodeId, double> stood_;
     mutable QHash<NodeId, RootLayout> layouts_;

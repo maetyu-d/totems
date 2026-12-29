@@ -18,14 +18,50 @@ Totems is an instrument you play by moving coloured blocks. Each block encloses 
 
 `run` holds what happens on each tick. `when` runs its contents if its first block is true. `zmod clock 4` is true on every fourth tick. `play` makes one note: the instrument first, then its controls.
 
-| Colour | Meaning |
+![The acid demo as carved totems](img/carved-totems.png)
+
+Each totem is one piece of material, chosen by its first sound. Its code is carved into it as panels, and each panel is painted by what the operation does:
+
+| Panel | Operations |
 |---|---|
-| Orange and brown | An operation. The two alternate with depth |
-| Yellow | An instrument, or a control such as `:freq` |
+| Orange | Structure: `when`, `if`, `do`, `let`, `lambda`, `call` |
+| Teal | Rhythm: `mod`, `zmod` |
+| Green | Logic: `=`, `<`, `>`, `and`, `or`, `not` |
+| Pink | Arithmetic: `+`, `*`, `-`, `/`, `pow`, `rand` |
+| Navy | Lists: `list`, `at`, `cycle`, `map`, `len` |
+| Brown | Sound: `play` |
+| Cream | Edits: `rotate`, `swap`, `trade`, `handover`, `wake`, `park` |
+| Olive | Other totems: `heard`, `since`, `below`, `share` |
+
+A panel inside another of its own colour is a shade darker. The pieces inside the panels have colours too:
+
+| Piece | Meaning |
+|---|---|
+| Yellow | A sound, or a control such as `:freq` |
 | Red | A whole number |
-| Blue | A decimal |
+| Light blue | A decimal |
 | Purple | A name, such as `clock` |
+
+The `run` body, the faces and the ends of the ridges are left bare, so you can see the material.
+
+| Shape | Meaning |
+|---|---|
+| A panel cut into the totem | An operation. Panels inside it are its inputs |
+| A ridge right round the totem | A number in a list, red or light blue with bare ends. The bigger the number, the further it sticks out, so the outline shows the music |
+| A groove with an inlay | A number in a control. The longer the inlay, the higher the value in its range |
+| Rounded ends | A name |
+| A face, with an eye on each side | A `play`. Each sound has its own eyes |
 | Dashed outline | An empty place that wants something |
+
+| Material | Sound | Material | Sound |
+|---|---|---|---|
+| Basalt | `kick` | Cedar | `pulse` |
+| Limestone | `clap` | Jade | `pad` |
+| Copper | `hat` | Flint | `noise` |
+| Brass | `acid` | Marble | None: it only conducts |
+| Ash wood | `sine` | Clay | A loose piece |
+
+Sounds you import get oak, slate or iron. A piece keeps the material of the totem it came from. It shows on the ends of its ridges and as a frame round its panels, so you can see what has been moved or traded. Numbers and operations you change often become paler and polished. Both are saved with the project.
 
 The bottom line names the selected block, and shows its current value or what is wrong with it. With nothing selected, it says what the block under the pointer does and what you can do with it.
 
@@ -33,14 +69,20 @@ Blocks also show how they behave:
 
 | You see | It means |
 |---|---|
-| A number partly filled, with a white bar at its foot | Where the value sits in its control's range. In a list, its size compared with the other items |
 | Small cells at the foot of `zmod`, `mod`, `cycle` or `at` | One cell for each step. The present step is lit while playing. In `zmod` the tall first cell is the tick that counts |
-| A list item standing out, with a white edge | The item being read on this tick |
-| A `play` that jumps out and falls back | A note sounding. The louder it is, the further it jumps |
-| Numbers standing as bars in a recess | How big each value is, within its range or beside its neighbours. Drag a number's right edge and the shape changes with it |
-| A wave on `play` | The shape of the supplied sound, such as sine, pulse or kick |
+| A list item glowing | The item being read on this tick |
+| A face that lights up and opens its eyes | A note sounding. The louder it is, the wider they open |
 | A dimmer totem | It is parked, or a spare piece |
 | Dashed rings round names | A name, and every place that uses it |
+
+### Choosing the look
+
+The **View** menu has:
+
+- **Carved Totems**, on at first. Turn it off for plain blocks, with every operation in orange or brown.
+- **Words Only Up Close**, off at first. It hides the words when you zoom out below 60%, leaving only the shapes.
+- **Flat Blocks**, for plain blocks on a plain background. This draws fastest.
+- **Monochrome**, for any of them in greys.
 
 ## Moving around
 
@@ -51,6 +93,8 @@ You can also drag empty canvas, scroll with two fingers, or pinch. A mouse wheel
 ## The land
 
 An armed totem stands: it has a thick side and a stone plinth, and the ground rises to meet it wherever you put it. A parked one lies flat and dim, half in the earth if there is ground there. Arm or park it and it gets up or lies down, without changing its place. The map at the bottom right shows the same land, so what is playing makes the skyline.
+
+With carved totems, one light falls on everything and follows how loud the music is: dawn when it is quiet or stopped, then day, dusk, and night at its loudest. It takes a few bars to change. **Reduced Motion** holds it at day.
 
 Press **G**, or choose **Edit, Stand on Level Ground**, to stand every armed totem on one line with the parked ones lying below. This moves them, and Undo puts them back.
 

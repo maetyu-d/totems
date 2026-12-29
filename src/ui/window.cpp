@@ -409,10 +409,12 @@ void Window::buildMenus() {
     const auto toggle = [&](const QString &text, const QString &key, auto apply) {
         QAction *a = v->addAction(text);
         a->setCheckable(true);
-        a->setChecked(s.value(key).toBool());
+        a->setChecked(s.value(key, key == u"carved").toBool());
         connect(a, &QAction::toggled, this, [key, apply](bool on) { QSettings().setValue(key, on); apply(on); });
     };
     toggle(QStringLiteral("Monochrome"), QStringLiteral("monochrome"), [this](bool on) { canvas->setMonochrome(on); });
+    toggle(QStringLiteral("Carved Totems"), QStringLiteral("carved"), [this](bool on) { canvas->setCarved(on); });
+    toggle(QStringLiteral("Words Only Up Close"), QStringLiteral("quiet"), [this](bool on) { canvas->setQuiet(on); });
     toggle(QStringLiteral("Flat Blocks"), QStringLiteral("flat"), [this](bool on) { canvas->setRelief(!on); });
     toggle(QStringLiteral("Reduced Motion"), QStringLiteral("reducedMotion"), [this](bool on) { canvas->setReducedMotion(on); });
     QMenu *t = v->addMenu(QStringLiteral("Text Size"));
@@ -435,6 +437,8 @@ void Window::applySettings() {
     perf.setLookaheadMs(s.value(QStringLiteral("lookahead"), 60).toInt());
     perf.visualOffsetMs = std::clamp(s.value(QStringLiteral("visualOffset"), 0).toInt(), -50, 500);
     canvas->setMonochrome(s.value(QStringLiteral("monochrome")).toBool());
+    canvas->setCarved(s.value(QStringLiteral("carved"), true).toBool());
+    canvas->setQuiet(s.value(QStringLiteral("quiet")).toBool());
     canvas->setRelief(!s.value(QStringLiteral("flat")).toBool());
     canvas->setReducedMotion(s.value(QStringLiteral("reducedMotion")).toBool());
     canvas->setTextScale(s.value(QStringLiteral("textScale"), 1.0).toDouble());
