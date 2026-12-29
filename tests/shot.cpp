@@ -22,6 +22,7 @@ int main(int argc, char **argv) {
     w.show();
     if (argc > 3) c->setTextScale(QString(argv[3]).toDouble());
     if (argc > 4) c->setMonochrome(QString(argv[4]) == "mono");
+    if (qEnvironmentVariableIsSet("TOTEMS_FLAT")) c->setRelief(false);
     if (!w.openFile(argv[2], true)) return 1;
     if (state != "demo") c->frame(true);
     const auto at = [&](const QList<int> &p) { return nodeAtPath(c->document(), c->document().roots[0].id, p); };
@@ -37,7 +38,7 @@ int main(int argc, char **argv) {
     if (state == "play" || state == "demo") {
         w.perf.setSimulate(true);
         w.perf.play();
-        if (!QTest::qWaitFor([&] { return c->tick() >= 8; }, 8000)) return 1;
+        if (!QTest::qWaitFor([&] { return c->tick() >= std::max(8, qEnvironmentVariableIntValue("TOTEMS_SHOT_TICK")); }, 60000)) return 1;
     }
     QApplication::processEvents();
     return w.grab().save(argv[1]) ? 0 : 1;

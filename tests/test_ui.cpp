@@ -10,6 +10,7 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QSettings>
+#include <QScreen>
 #include <QTemporaryDir>
 #include <QToolButton>
 
@@ -606,6 +607,136 @@ private Q_SLOTS:
         // The level lists show the present section.
         const RootLayout &l = u.c->layoutOf(u.doc().roots[0].id);
         QVERIFY(std::any_of(l.boxes.begin(), l.boxes.end(), [](const Box &b) { return b.stepped && b.hold == 64; }));
+    }
+    void reliefIsOnlySkinDeep() {
+        Ui u("1-first-gesture");
+        u.c->select({});
+        const NodeId root = u.doc().roots[0].id, inner = u.at({0});
+        const QRectF where = u.c->screenRect(inner);
+        const QRect r = u.c->screenRectOf(root, u.c->layoutOf(root).bounds()).toRect();   // screenRect is the header only
+        const auto look = [&] { return u.c->grab().toImage().convertToFormat(QImage::Format_RGB32); };
+        const auto light = [&](const QImage &i, QPoint at) { return qGray(i.pixel(at * i.devicePixelRatio())); };
+        const QPoint face(r.x() + 5, r.bottom() - 40), left(r.x(), r.bottom() - 40), right(r.x() + r.width() - 1, r.bottom() - 40), side(r.x() + r.width() + 2, r.bottom() - 40);
+        QImage i = look();
+        QVERIFY(light(i, left) > light(i, face) && light(i, right) < light(i, face));
+        QVERIFY(light(i, side) > 15 && light(i, side) < light(i, face));   // the slab shows against the canvas
+        QVERIFY(u.c->nodeAt(side).isNull());                        // and cannot be clicked
+        u.c->setRelief(false);
+        i = look();
+        QVERIFY(light(i, left) == light(i, face) && light(i, right) == light(i, face) && light(i, side) < 12);
+        QCOMPARE(u.c->screenRect(inner), where);
+    }
+    // Only what moves is repainted, so what is on the screen must stay what a whole repaint would give.
+    void strikesRepaintWhatTheyMove() {
+        for (const char *name : {"1-first-gesture", "3-rotating-list", "4-acid"}) {
+            Ui u(name);
+            u.c->select({});
+            u.w->perf.setSimulate(true);
+            u.w->perf.play();
+            QTRY_VERIFY_WITH_TIMEOUT(u.c->tick() >= 1, 8000);
+            QImage last;
+            int moved = 0;
+            for (int i = 0; i < 60; ++i) {
+                QTest::qWait(17);
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
+                const QImage screen = u.w->screen()->grabWindow(u.w->winId()).toImage().convertToFormat(QImage::Format_RGB32);
+                const QImage whole = u.w->grab().toImage().convertToFormat(QImage::Format_RGB32);
+                QCOMPARE(screen.size(), whole.size());
+                QRect wrong;
+                for (int y = 0; y < whole.height(); ++y) for (int x = 0; x < whole.width(); ++x) if (screen.pixel(x, y) != whole.pixel(x, y)) wrong |= QRect(x, y, 1, 1);
+                if (!wrong.isEmpty() && qEnvironmentVariableIsSet("SHOW")) { screen.save(qEnvironmentVariable("SHOW") + "-screen.png"); whole.save(qEnvironmentVariable("SHOW") + "-whole.png"); }
+                QVERIFY2(wrong.isEmpty(), qPrintable(QStringLiteral("%1, look %2, tick %3: %4,%5 %6x%7").arg(name).arg(i).arg(u.c->tick()).arg(wrong.x()).arg(wrong.y()).arg(wrong.width()).arg(wrong.height())));
+                moved += whole != last;
+                last = whole;
+            }
+            QVERIFY(moved > 5);
+        }
+    }
+    void loudNotesPushFurther() {
+        Ui u("1-first-gesture");
+        Project p;
+        p.doc = docOf({"(run (when (= clock 1) (play pulse :amp 0.02) (play pulse :amp 0.6)))"});
+        QFile f(u.data.filePath("loud.totems"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(saveProject(p)); f.close();
+        QVERIFY(u.w->openFile(f.fileName()));
+        u.w->perf.setSimulate(true);
+        const NodeId quiet = u.at({0, 1}), loud = u.at({0, 2});
+        const QRectF where = u.c->screenRect(loud);
+        const auto strike = [&] { u.w->perf.play(); return QTest::qWaitFor([&] { return u.c->tick() >= 1; }, 8000); };
+        QVERIFY(strike());
+        QVERIFY(u.c->liftOf(quiet) > 2 && u.c->liftOf(loud) > 1.5 * u.c->liftOf(quiet));
+        QCOMPARE(u.c->screenRect(loud), where);                     // only the drawing moves, so aim is unaffected
+        QTRY_VERIFY_WITH_TIMEOUT(u.c->liftOf(loud) == 0 && u.c->liftOf(quiet) == 0, 1000);
+        for (const bool calm : {true, false}) {                     // Reduced Motion, then Flat Blocks: nothing moves
+            u.w->perf.stop();
+            QTRY_VERIFY(u.w->perf.stopped());
+            u.c->setReducedMotion(calm);
+            u.c->setRelief(calm);
+            QVERIFY(strike());
+            QCOMPARE(u.c->liftOf(loud), 0.0);
+        }
+    }
+    void handlingHasWeight() {
+        for (const int look : {0, 1, 2}) {                          // carved, Flat Blocks, Reduced Motion
+            Ui u("1-first-gesture");
+            u.c->setRelief(look != 1);
+            u.c->setReducedMotion(look == 2);
+            const bool moves = look == 0;
+            u.c->select({});
+            const auto save = [&](const char *n) { if (moves && qEnvironmentVariableIsSet("SHOW")) u.w->grab().save(qEnvironmentVariable("SHOW") + n + ".png"); };
+            const NodeId root = u.doc().roots[0].id, zmod = u.at({0, 0}), play = u.at({0, 1}), second = u.at({1});
+            const QRectF z = u.c->screenRect(zmod), s = u.c->screenRect(second);
+            const QImage before = u.c->grab().toImage();
+            const QPoint from = u.c->screenRect(play).center().toPoint(), to(int(s.x()) + 60, int(s.y()) + 1);   // the line before the second When
+            QTest::mousePress(u.c, Qt::LeftButton, {}, from);
+            for (int i = 1; i <= 6; ++i) QTest::mouseMove(u.c, from + (to - from) * i / 6);
+            QTest::qWait(250);
+            save("1-parted");
+            QCOMPARE(u.c->unsettled(), moves);                       // the blocks at the line have parted
+            QCOMPARE(u.c->screenRect(zmod), z);                      // but aiming goes by where they rest
+            QCOMPARE(u.c->screenRect(second), s);
+            QTest::mouseRelease(u.c, Qt::LeftButton, {}, to);
+            QCOMPARE(u.doc().parent(play), root);
+            QCOMPARE(u.c->unsettled(), moves);
+            for (const char *n : {"2-falling", "3-falling", "4-landed", "5-landed"}) { QTest::qWait(40); save(n); }
+            QTRY_VERIFY_WITH_TIMEOUT(!u.c->unsettled(), 2000);
+            save("6-rest");
+            // Undone, all is as it was; and a cancelled drag leaves nothing behind.
+            u.c->trigger("undo");
+            QTRY_VERIFY(u.doc().parent(play) == u.at({0}));
+            u.c->select({});
+            QTest::mouseMove(u.c, QPoint(5, 5));
+            QTest::mousePress(u.c, Qt::LeftButton, {}, from);
+            for (int i = 1; i <= 6; ++i) QTest::mouseMove(u.c, from + (to - from) * i / 6);
+            QTest::qWait(60);
+            u.key(Qt::Key_Escape);
+            QTest::mouseRelease(u.c, Qt::LeftButton, {}, to);
+            QTRY_VERIFY_WITH_TIMEOUT(!u.c->unsettled(), 2000);
+            u.c->select({});
+            QTest::mouseMove(u.c, QPoint(5, 5));
+            QTest::qWait(30);
+            const QImage after = u.c->grab().toImage();
+            QRect differs;
+            for (int y = 0; y < before.height() - 32 * before.devicePixelRatio(); ++y) for (int x = 0; x < before.width(); ++x) if (before.pixel(x, y) != after.pixel(x, y)) differs |= QRect(x, y, 1, 1);
+            save("7-after");
+            QCOMPARE(differs, QRect());
+        }
+    }
+    void scrubbingReshapesAList() {
+        Ui u("3-rotating-list");
+        const RootLayout &l = u.c->layoutOf(u.doc().roots[0].id);
+        QList<Box> cells;
+        for (const Box &b : l.boxes) if (b.level >= 0 && u.doc().at(u.doc().parent(b.id)).value == u"list") cells << b;
+        QVERIFY(cells.size() >= 3);
+        const auto low = *std::min_element(cells.begin(), cells.end(), [](const Box &a, const Box &b) { return a.level < b.level; });
+        const QRectF where = u.c->screenRect(low.id);
+        QVERIFY(low.level < 0.2);
+        QVERIFY(u.c->setValue(low.id, "99999"));
+        const RootLayout &n = u.c->layoutOf(u.doc().roots[0].id);
+        QCOMPARE(n.boxes[size_t(n.find(low.id))].level, 1.0);
+        for (const Box &b : cells) if (b.id != low.id) QVERIFY(n.boxes[size_t(n.find(b.id))].level < 0.2);
+        QCOMPARE(u.c->screenRect(low.id).topLeft(), where.topLeft());
     }
     void navigatorMovesTheView() {
         Ui u("4-acid");

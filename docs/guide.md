@@ -35,7 +35,9 @@ Blocks also show how they behave:
 |---|---|
 | A number partly filled, with a white bar at its foot | Where the value sits in its control's range. In a list, its size compared with the other items |
 | Small cells at the foot of `zmod`, `mod`, `cycle` or `at` | One cell for each step. The present step is lit while playing. In `zmod` the tall first cell is the tick that counts |
-| A white edge on a list item | The item being read on this tick |
+| A list item standing out, with a white edge | The item being read on this tick |
+| A `play` that jumps out and falls back | A note sounding. The louder it is, the further it jumps |
+| Numbers standing as bars in a recess | How big each value is, within its range or beside its neighbours. Drag a number's right edge and the shape changes with it |
 | A wave on `play` | The shape of the supplied sound, such as sine, pulse or kick |
 | A dimmer totem | It is parked, or a spare piece |
 | Dashed rings round names | A name, and every place that uses it |
@@ -45,6 +47,10 @@ Blocks also show how they behave:
 The controls at the bottom right zoom out and in, return to 100%, and **Fit** everything on screen. When part of the score is out of view, a small map appears above them: drag in it to move, or click where you want to be.
 
 You can also drag empty canvas, scroll with two fingers, or pinch. A mouse wheel zooms.
+
+## Moving blocks
+
+Pick a block up and it rises out of its socket. Where it can go in between two others, they part a little to show the place. Let go and it falls in, its new neighbours make room, and the gap it left closes. Aim by where the blocks rest: they part only in the drawing.
 
 ## Finding what you can do
 
@@ -133,7 +139,7 @@ Projects end in `.totems`. Totems also keeps the last three automatic saves and 
 
 ## Seeing and hearing comfortably
 
-The View menu has text sizes up to 200%, Monochrome, and Reduced Motion, which replaces flashes with a count and keeps the step cells still. If flashes arrive before the sound, raise **Delay the flash by** in Sound Settings. The canvas is described to screen readers as a tree, with actions on every block.
+The View menu has text sizes up to 200%, Monochrome, Flat Blocks, which removes the carved edges, the sides of the totems and all their movement, and Reduced Motion, which keeps the blocks and step cells still and replaces flashes with a count. If flashes arrive before the sound, raise **Delay the flash by** in Sound Settings. The canvas is described to screen readers as a tree, with actions on every block.
 
 ## When something is wrong
 

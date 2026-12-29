@@ -59,6 +59,7 @@ int main(int argc, char **argv) {
         { QFile f(file); if (!f.open(QIODevice::WriteOnly)) return 2; f.write(saveProject(p)); }
         if (!w.openFile(file)) { printf("scene: %s\n", qPrintable(w.shownMessage())); return 2; }
         c->frame(true);
+        if (qEnvironmentVariableIsSet("TOTEMS_FLAT")) c->setRelief(false);
         if (qEnvironmentVariableIsSet("TOTEMS_SOAK_BARE")) c->setHelpers(false);   // to see what the hints and map cost
         QStringList notices;
         QObject::connect(&w.perf, &Performance::notice, &w, [&](const QString &n) { notices << n; });

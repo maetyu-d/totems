@@ -1,5 +1,6 @@
 // The free canvas of totems: drawing and every direct manipulation (spec §2, §3).
 #pragma once
+#include <optional>
 #include "ui/layout.h"
 #include "ui/performance.h"
 #include <QElapsedTimer>
@@ -33,6 +34,9 @@ public:
     void setTextScale(double);
     double textScale() const { return textScale_; }
     void setMonochrome(bool);
+    bool unsettled() const { return slide_.at || !parts_.isEmpty(); }      // drawn out of its resting place
+    double liftOf(const NodeId &id) const { return strikes_.value(id).lift; }   // how far a note has it standing out, in world pixels
+    void setRelief(bool on) { relief_ = on; slide_ = {}; parts_.clear(); update(); }
     bool monochrome() const { return mono_; }
     void setReducedMotion(bool);
     QRectF extent() const;                         // everything on the canvas, in world coordinates
@@ -142,9 +146,21 @@ private:
     void nudge(const NodeId &, int steps, const QString &key, const QString &base);
 
     void onCue(const Report &);
-    QRegion movingParts() const;
-    void paintRoot(QPainter &, const Root &, const RootLayout &, bool ghostOnly) const;
-    void paintBoxes(QPainter &, const Document &, const RootLayout &, QPointF origin, double alpha, const NodeId &ghost, bool dim) const;
+    QRegion movingParts(qint64 tick) const;
+    QRegion struckParts() const;                   // whatever a note is lighting or lifting
+    struct Lift { int from, to, own, under; };     // boxes [from, to) stand own pixels above under
+    std::vector<Lift> liftsOf(const Root &, const RootLayout &) const;
+    // Weight in the hand. Only the drawing changes: aiming always goes by layoutOf().
+    struct Part { NodeId root, owner; double y, open; };   // neighbours making room at an insertion line, in world pixels
+    struct Slide { qint64 at = 0; NodeId piece; QPointF from; QHash<NodeId, RootLayout> was; };   // a piece landing
+    void aim();                                    // part the neighbours at the present drop
+    void handle();                                 // the next moment of any of these
+    bool sliding(const NodeId &root) const { return slide_.at && slide_.was.contains(root); }
+    std::optional<RootLayout> handled(const NodeId &root) const;   // the layout as it is drawn meanwhile, if it differs
+    double partedBy(const QRectF &world) const;
+    void settle();                                 // the next moment of a struck block falling back
+    void paintRoot(QPainter &, const Root &, const RootLayout &, bool loose) const;
+    void paintBoxes(QPainter &, const Document &, const RootLayout &, QPointF origin, double alpha, const NodeId &ghost, bool dim, int from, int depth, bool loose = false) const;
     void paintFeedback(QPainter &) const;
     QRect px(const QRectF &world) const;
     void paintSteps(QPainter &, const Box &, const QRect &, const Look &) const;
@@ -162,7 +178,9 @@ private:
     Performance *perf_;
     std::unique_ptr<Metrics> metrics_;
     double textScale_ = 1;
-    bool mono_ = false, calm_ = false;
+    bool mono_ = false, calm_ = false, relief_ = true;
+    int edge() const;                              // pixels of light and shade round a block, 0 when flat or tiny
+    int slab() const;                              // pixels of side showing under a whole totem
     mutable QHash<NodeId, RootLayout> layouts_;
     Document shown_;                               // the draft the layouts were built from
     QHash<NodeId, Diagnostic> problems_;           // static, by node
@@ -206,6 +224,16 @@ private:
     bool helpers_ = true, touched_ = false, quickPress_ = false;
     qint64 tick_ = -1;
 
+    struct Strike { qint64 at = 0; double push = 0, lift = 0; };   // world pixels: how far it was pushed out, and how far it is out now
+    QHash<NodeId, Strike> strikes_;
+    QTimer hand_;
+    QList<Part> parts_;                            // the last is the one aimed at, if aimed_
+    bool aimed_ = false;
+    double rise_ = 0;                              // 0 to 1: how far the carried piece has left the surface
+    Slide slide_;
+    double slid_ = 1;                              // 0 to 1 through the slide
+    qint64 paintNs_ = 0;                           // how long the last paint took
+    QRegion clip_;                                 // what this paint has to draw
     QHash<NodeId, qint64> flash_;                  // node -> steady time at which it fades
     QHash<NodeId, int> counts_;                    // recent notes, for reduced motion
     QTimer fade_;

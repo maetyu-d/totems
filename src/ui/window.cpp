@@ -410,6 +410,7 @@ void Window::buildMenus() {
         connect(a, &QAction::toggled, this, [key, apply](bool on) { QSettings().setValue(key, on); apply(on); });
     };
     toggle(QStringLiteral("Monochrome"), QStringLiteral("monochrome"), [this](bool on) { canvas->setMonochrome(on); });
+    toggle(QStringLiteral("Flat Blocks"), QStringLiteral("flat"), [this](bool on) { canvas->setRelief(!on); });
     toggle(QStringLiteral("Reduced Motion"), QStringLiteral("reducedMotion"), [this](bool on) { canvas->setReducedMotion(on); });
     QMenu *t = v->addMenu(QStringLiteral("Text Size"));
     for (int pc : {75, 100, 125, 150, 200}) t->addAction(QStringLiteral("%1%").arg(pc), this, [this, pc] { QSettings().setValue(QStringLiteral("textScale"), pc / 100.0); canvas->setTextScale(pc / 100.0); });
@@ -431,6 +432,7 @@ void Window::applySettings() {
     perf.setLookaheadMs(s.value(QStringLiteral("lookahead"), 60).toInt());
     perf.visualOffsetMs = std::clamp(s.value(QStringLiteral("visualOffset"), 0).toInt(), -50, 500);
     canvas->setMonochrome(s.value(QStringLiteral("monochrome")).toBool());
+    canvas->setRelief(!s.value(QStringLiteral("flat")).toBool());
     canvas->setReducedMotion(s.value(QStringLiteral("reducedMotion")).toBool());
     canvas->setTextScale(s.value(QStringLiteral("textScale"), 1.0).toDouble());
 }
