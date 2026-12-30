@@ -28,6 +28,7 @@ struct TimeSource {
     virtual qint64 systemNs() = 0;        // Unix epoch
 };
 TimeSource &realTime();
+void replaceRealTime(TimeSource *);       // for tools that film: before anything has asked for the time
 
 // Seconds since 1900 in the high word, binary fraction in the low word; wraps modulo 2^32 seconds.
 quint64 ntpFromUnixNs(qint64 unixNs);

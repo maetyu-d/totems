@@ -14,7 +14,11 @@ void TickClock::setBpm(int bpm) {
     bpm_ = bpm;
 }
 
+static TimeSource *stand_in = nullptr;
+void replaceRealTime(TimeSource *t) { stand_in = t; }
+
 TimeSource &realTime() {
+    if (stand_in) return *stand_in;
     struct Real final : TimeSource {
         qint64 steadyNs() override { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
         qint64 systemNs() override { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }

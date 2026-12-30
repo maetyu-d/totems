@@ -67,7 +67,7 @@ cmake --build --preset release --target package_app
 | `src/sc` | OSC, server handshake, the scsynth child process |
 | `src/ui` | Layout, canvas, chooser, accessibility, window |
 | `synthdefs` | Source, manifests and compiled instruments |
-| `examples` | Four projects, written by the `make_examples` target |
+| `examples` | Five projects, written by the `make_examples` target |
 | `tests` | Unit, offscreen UI, integration and soak |
 
 An edit goes to the session's draft, is validated on a worker, and is sent to the engine as one message. The engine applies it between ticks. Simulation follows the same path and changes only the last step, where notes would go to scsynth.
@@ -133,6 +133,8 @@ Everything below was run on 2026-12-29 on one computer: MacBook Air M1, 16 GB, m
 | Clean build | dev, from an empty folder. release and headless built and passed their tests earlier the same day |
 | Packaged app | Starts with no use of the Qt folder, starts scsynth, and closes it when terminated |
 | Acid demo | `test_ui`: the pattern itself. `test_sound_ui`: the first thirteen bars through scsynth, every part heard by the server, none late or dropped. `render` (`build/dev/tests/render PROJECT TICKS OUT.wav [ROOT]`) for levels and tuning |
+| Film | `film` (`build/release/tests/film PROJECT TICKS 'COMMAND'`): plays through the app on a clock that waits for every frame, and pipes 1080p frames at 60 a second to a command such as ffmpeg. Cuts between 79% and the whole piece at every section; the settings are at the top of `film.cpp`. Sound comes from `render`; set `TOTEMS_LIVE=1` for both to have live edits |
+| Electropop song | `test_ui` (`electropopPlays`): all 1,152 ticks without a diagnostic, with edits frozen and live. Checks the chords, the tune's first notes, the walking bass, which parts are in each section, the metal passage beat by beat, the eight trades and the guest. `render` played it through scsynth offline for levels: no samples at the limiter. Balanced by measurement and a spectrogram, not yet by ear |
 | Totems together | `test_between`: listening in either order, shared names, circles and clashes, waking, trading, a trade that meets an edit on its way, poles, saving. `test_ui`: building poles by hand, picking in other totems, the lit roots and flying lists, a handover that lands at the tick the sound changes, the demo's guest. Every note of the acid demo was compared with the version before: only the 303's loudness and the added splash differ |
 | Moving around | `test_ui`: zoom buttons, fit, the map, dragging the canvas |
 | Interface aids | `test_ui`: values, steps, hover hints, `+ add`, buttons beside the selection, places lit during a drag, top bar at 960 × 600 |

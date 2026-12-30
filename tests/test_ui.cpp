@@ -569,7 +569,7 @@ private Q_SLOTS:
             QVERIFY2(b->width() >= b->fontMetrics().horizontalAdvance(b->text()) + 8, qPrintable(b->text()));
     }
     void examplesOpenClean() {
-        for (const char *name : {"1-first-gesture", "2-computed-controls", "3-rotating-list", "4-acid"}) {
+        for (const char *name : {"1-first-gesture", "2-computed-controls", "3-rotating-list", "4-acid", "5-electropop"}) {
             Ui u(name);
             for (const double scale : {1.0, 1.5}) {
                 u.c->setTextScale(scale);
@@ -618,6 +618,79 @@ private Q_SLOTS:
         // The level lists show the present section.
         const RootLayout &l = u.c->layoutOf(u.doc().roots[1].id);
         QVERIFY(std::any_of(l.boxes.begin(), l.boxes.end(), [](const Box &b) { return b.stepped && b.hold == 64; }));
+    }
+    // The song plays as written: an intro without a kick, verses and choruses on their chords, a middle eight over a bass that walks down,
+    // a breakdown without the tune, and drums alone at half time before the last chorus.
+    void electropopPlays() {
+        Ui u("5-electropop");
+        QVERIFY(u.w->shownMessage().contains("Space plays"));
+        const Document before = u.doc();
+        const auto pitch = [](double semitones, double from = 220) { return from * std::pow(2, semitones / 12); };
+        const auto same = [](double a, double b) { return std::fabs(a - b) < 0.01; };
+        for (const bool live : {false, true}) {
+            Rig rig(before, u.w->perf.session.registry());
+            rig.session.setFrozen(!live);
+            rig.start();
+            QHash<QString, QList<quint64>> when;
+            QHash<quint64, QList<double>> pads, leads, basses;
+            QList<quint64> trades, guest;
+            QHash<QString, double> loud[9];
+            QHash<QString, QList<quint64>> metal;
+            for (int t = 0; t < 1152; ++t) {
+                const Report r = rig.tick();
+                QVERIFY2(r.diagnostics.isEmpty(), r.diagnostics.isEmpty() ? "" : qPrintable(QStringLiteral("tick %1: %2").arg(t).arg(r.diagnostics[0].message)));
+                for (const Delta &x : r.deltas) if (x.kind == EditRequest::Trade) trades << r.tick;
+                for (const PlayEvent &e : r.events) {
+                    const QString key = e.instrument->key;
+                    when[key] << r.tick;
+                    if (t / 128 == 7 && e.control("dur") < 1) metal[key] << r.tick - 896;
+                    loud[t / 128][key] = std::max(loud[t / 128][key], e.control("amp"));
+                    if (e.rootId == before.roots[10].id) guest << r.tick;
+                    if (key == u"pad") pads[r.tick] << e.control("freq");
+                    if (e.rootId == before.roots[6].id && key != u"pulse") leads[r.tick] << e.control("freq");
+                    if (e.rootId == before.roots[4].id && e.control("dur") > 1) basses[r.tick] << e.control("freq");
+                }
+            }
+            // Intro: the sequencer from the first tick, drums from the fifth bar, and no bass, tune or choir.
+            QVERIFY(when["pulse"].first() == 0 && when["kick"].first() == 64);
+            QVERIFY(!loud[0].contains("acid") && !loud[0].contains("pad") && loud[0].contains("hat"));
+            // Four on the floor in the verses and choruses.
+            for (const int s : {1, 2, 3, 4, 8}) for (int t = s * 128; t < s * 128 + 124; t += 4) QVERIFY2(when["kick"].contains(t), qPrintable(QString::number(t)));
+            // The chorus: D with the tune on F sharp, then C sharp minor two bars on. A crash opens each.
+            QVERIFY(pads[256].size() == 3 && same(pads[256][0], pitch(-7)) && same(pads[256][1], pitch(-3)) && same(pads[256][2], pitch(0)));
+            QVERIFY(pads[288].size() == 3 && same(pads[288][0], pitch(4)) && same(pads[288][1], pitch(7)) && same(pads[288][2], pitch(11)));
+            QVERIFY(same(leads[256].value(0), pitch(21)) && same(leads[128].value(0), pitch(19)));
+            for (const quint64 t : {256, 512, 1024}) QVERIFY(when["noise"].contains(t) && when["clap"].contains(t + 4));
+            QVERIFY(!pads.contains(128) && loud[2]["pad"] > 2 * loud[3]["pad"]);
+            // The middle eight: no kick on the floor, and a held bass that walks down from A by semitones.
+            for (int bar = 0; bar < 6; ++bar) QVERIFY2(basses[640 + 16 * bar].size() == 1 && same(basses[640 + 16 * bar][0], pitch(-bar, 110)), qPrintable(QString::number(bar)));
+            QVERIFY(same(pads[640 + 64][1], pitch(-7 + 3)));               // D minor over the F
+            QVERIFY(same(leads[640].value(0), pitch(19)) && loud[5].contains("sine"));
+            // The breakdown: no tune and no choir.
+            for (int t = 768; t < 896; ++t) QVERIFY(!leads.contains(t) && !pads.contains(t));
+            // The metal passage: drums and nothing else. Both feet gallop for four bars and then play every sixteenth, the snare is on
+            // the third beat alone until it joins the kicks through the last bar, and a china cymbal marks every beat.
+            QStringList drums = loud[7].keys();
+            drums.sort();
+            QCOMPARE(drums, (QStringList{"clap", "hat", "kick", "noise"}));
+            QList<quint64> feet, snare, china;
+            for (const quint64 t : metal["kick"]) if (!feet.contains(t)) feet << t;
+            for (int t = 0; t < 128; ++t) QCOMPARE(feet.contains(t), t >= 60 || t % 4 != 1);
+            for (const quint64 t : metal["clap"]) if (t < 120) snare << t;
+            QCOMPARE(snare, (QList<quint64>{8, 24, 40, 56, 72, 88, 104, 113, 115, 117, 119}));
+            for (const quint64 t : metal["hat"]) QVERIFY(t % 4 == 0);
+            QCOMPARE(metal["hat"].size(), 32);
+            QVERIFY(loud[7]["kick"] > loud[8]["kick"]);
+            // Then everything for the last chorus, which is the loudest of the three.
+            QVERIFY(loud[8]["kick"] > loud[2]["kick"] && loud[8]["pad"] > loud[2]["pad"]);
+            if (!live) { QVERIFY(trades.isEmpty() && guest.isEmpty()); continue; }
+            // With edits live the sequencer's pattern is traded halfway through every section but the metal one, and the guest plays the last chorus.
+            QCOMPARE(trades, (QList<quint64>{64, 192, 320, 448, 576, 704, 832, 1088}));
+            QVERIFY(!guest.isEmpty() && guest.first() >= 1024);
+            rig.tick();                                                   // the guest lies down as the song comes round
+            QCOMPARE(rig.session.draft().nodes, before.nodes);            // and everything is given back
+            QCOMPARE(rig.session.draft().roots, before.roots);
+        }
     }
     void reliefIsOnlySkinDeep() {
         Ui u("1-first-gesture");

@@ -1,5 +1,5 @@
 // Plays a project offline through the production engine and scsynth, and measures it. Useful for balancing parts.
-// render PROJECT TICKS OUT.wav [index of the only root to arm]
+// render PROJECT TICKS OUT.wav [the only roots to arm, as 0,4,5]
 #include "helpers.h"
 #include "sc/server.h"
 #include <QFileInfo>
@@ -17,11 +17,12 @@ int main(int argc, char **argv) {
     if (!f.open(QIODevice::ReadOnly)) return 2;
     auto project = loadProject(f.readAll(), &e);
     if (!project || !bad.isEmpty()) { printf("%s %s\n", qPrintable(e), qPrintable(bad.join("; "))); return 1; }
-    if (argc > 4) for (int i = 0; i < project->doc.roots.size(); ++i) project->doc.roots[i].armed = i == atoi(argv[4]);
+    if (argc > 4) { const QList<QByteArray> only = QByteArray(argv[4]).split(','); for (int i = 0; i < project->doc.roots.size(); ++i) project->doc.roots[i].armed = only.contains(QByteArray::number(i)); }
     Engine engine;
     Session session(reg);
     session.send = [&](EngineMessage m) { engine.post(std::move(m)); };
     const QStringList problems = session.load(*project);
+    if (qEnvironmentVariableIsSet("TOTEMS_LIVE")) session.setFrozen(false);
     while (auto r = engine.settle()) session.handle(*r);
     int wrong = 0;
     for (const QString &p : problems) { printf("problem: %s\n", qPrintable(p)); ++wrong; }

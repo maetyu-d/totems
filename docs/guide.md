@@ -190,6 +190,40 @@ Click **Edits frozen** to make edits live, and the conductor trades bass lines b
 
 Notes count in semitones above A; -1 in the melody is a rest. The sums are folded, so click a small triangle to see one.
 
+## The electropop song
+
+Open **File, Open Example, Electropop**. It is a pop song in A at 124 beats a minute, about two minutes and twenty seconds long, and then it goes round again. It is built the same way as the acid demo: the first totem conducts, and each part is a totem of its own. Left to right they are kick and toms, claps, hats and sleigh bells, bass, sequencer, tune, choir, a second bass that plays high, and bleeps.
+
+The conductor shares more here. **kind** says whether the section is a verse, a chorus or the middle eight. **root** is the chord of the present bar and **minor** says whether it is a minor one, so the bass, the sequencer and the choir all change chord together. Change a number in the **root** list and the whole band follows.
+
+The song has nine sections of eight bars:
+
+| Section | What you hear |
+|---|---|
+| Intro | The sequencer alone with its filter opening, and bleeps. A machine beat joins after four bars |
+| Verse | Four on the floor, a bass that bounces between octaves, and the tune |
+| Chorus | A crash, hand claps and sleigh bells. The choir swells on every chord and sings under the tune |
+| Verse | As before, with the second bass playing a tune of its own high up |
+| Chorus | As before, with a falsetto line floating over the top |
+| Middle eight | The drums thin out. A soft tune over a bass that walks down a step at a time, with a minor chord on the way |
+| Breakdown | No tune and no choir: the high bass, the sequencer and a stuttering kick, then a rise |
+| Metal | Death metal drums alone, at half time. Two kick drums gallop for four bars and then play every sixteenth, with a snare on the third beat and a china cymbal on every beat. The snare joins the kicks through the last bar |
+| Chorus | Everything, at its loudest |
+
+Verses, the intro and the breakdown go A, F sharp minor, D, E. The chorus starts on D and takes eight bars to come home to A. Toms and a clap roll end every section.
+
+Things to try while it runs:
+
+- Change the numbers in the tune's **verse**, **chorus** or **middle** list. A 0 is a rest.
+- Drop one of the spare lists lying on the far right onto the sequencer's **arp** list. A 4 in it is the third of the chord, major or minor as the bar needs.
+- Change a part's first list, which has one level for each section, to bring it in or leave it out.
+- Scrub the sequencer's `:width`, or the bass's `:res`.
+- In the kick totem, change the short list `1 0 1 1` that makes the metal gallop.
+
+Click **Edits frozen** to make edits live, and the conductor trades the sequencer's pattern with the one the dim totem at the right carries, halfway through every section but the metal one. It also wakes that totem for the last chorus, where it adds more bells.
+
+Notes count in semitones above A, as in the acid demo. The song uses the same eight instruments, so there are no sung words: the choir is three soft swells and a sine.
+
 The sounds are `acid`, `kick`, `clap`, `hat` and `pad`, and you can use them anywhere. The echoes and the upper notes of chords are folded too.
 
 ## Totems that change themselves
