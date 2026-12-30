@@ -5,6 +5,7 @@
 // FILM_SECTION   ticks in a section, 64 if not given
 // FILM_MIDDLE    which totem is in the middle of each section's near shot, counted from 0, as 5,3,3
 // FILM_FROM, FILM_TO    film only these sections, from the first up to but not including the second, so that several can be made at once
+// FILM_WIDE      1 to begin with the whole piece
 // FILM_GROUND    how much ground a near shot shows, 100 if not given; less shows more of the totems
 // TOTEMS_LIVE    edits are live
 #include "ui/window.h"
@@ -49,7 +50,7 @@ int main(int argc, char **argv) {
     QList<int> middle{5, 3, 3, 3, 5, 4, 4, 4, 3, 5};
     if (qEnvironmentVariableIsSet("FILM_MIDDLE")) { middle.clear(); for (const QString &s : qEnvironmentVariable("FILM_MIDDLE").split(u',')) middle << s.toInt(); }
     const auto shoot = [&](int section) {
-        if (section % 2) { c->frame(true); return; }
+        if ((section + setting("FILM_WIDE", 0)) % 2) { c->frame(true); return; }
         const Root &r = c->document().roots[std::min(middle[section % middle.size()], int(c->document().roots.size()) - 1)];
         const QRectF b = c->layoutOf(r.id).bounds().translated(r.x, r.y);
         c->view.zoom = 0.79;

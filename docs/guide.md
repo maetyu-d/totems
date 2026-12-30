@@ -224,6 +224,36 @@ Click **Edits frozen** to make edits live, and the conductor trades the sequence
 
 Notes count in semitones above A, as in the acid demo. The song uses the same eight instruments, so there are no sung words: the choir is three soft swells and a sine.
 
+## Arpeggios in phase
+
+Open **File, Open Example, Arpeggios in phase**. It is a piece in A minor at 132 beats a minute, just under two minutes long, and then it goes round again. It puts two ideas side by side: arpeggios in the manner of Philip Glass, and two players going out of phase in the manner of Steve Reich.
+
+The first totem conducts. It shares the three notes of the present chord as **low**, **mid** and **top**, and the bass note as **deep**. Four chords of two bars each go round all the time: A minor, F, C and E minor. Only one or two notes move by a step from each to the next.
+
+The arpeggios:
+
+- The second rocks between two notes at half the speed, twos against the threes.
+- The third totem plays the chord's three notes round and round. Three notes do not fit the bar, so the figure falls differently every time.
+- The fourth is the organ: a held bass, and in the fuller sections a low pulse.
+- The fifth plays a line that climbs the chord and grows by a note in each section. Its **count** list says how many notes.
+
+The phase:
+
+- The two totems that look alike are two mallet players with the same twelve notes, which the conductor shares as **pattern**. They come in together in the second section.
+- Every four bars the second moves one note ahead. The conductor counts this as **phase**. After twelve moves they are together again, for the last four bars.
+- The clapping totem does the same with one rhythm for two pairs of hands, in the fifth, sixth and last sections.
+
+Things to try while it runs:
+
+- Change a number in **pattern**: both mallets change, each at its own place in the line.
+- Change a number in the **low**, **mid** or **top** list: every arpeggio follows.
+- Change the arpeggio's **figure**, or drop one of the spare lists at the far right onto it. The numbers 0 to 2 are the chord's notes, and 3 to 5 the same an octave up.
+- Make the **count** list longer or shorter numbers, up to 6.
+
+Click **Edits frozen** to make edits live, and the conductor trades the arpeggio's figure with the one the dim totem carries, halfway through every section. It wakes that totem for the last section, where it plays bells.
+
+The phase moves a whole note at a time, because the instrument plays on its ticks. The slow slide between positions in Reich's own pieces is not possible here.
+
 The sounds are `acid`, `kick`, `clap`, `hat` and `pad`, and you can use them anywhere. The echoes and the upper notes of chords are folded too.
 
 ## Totems that change themselves

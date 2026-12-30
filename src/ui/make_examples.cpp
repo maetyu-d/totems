@@ -285,4 +285,75 @@ int main(int argc, char **argv) {
     view.panX = 290;
     view.panY = 610 - ground * view.zoom;
     write(dir, "5-electropop.totems", pop, view);
+
+    // Arpeggios in the manner of Philip Glass over two mallet lines that go out of phase in the manner of Steve Reich. A minor, at 132.
+    // Eight sections of eight bars. Four chords of two bars each go round all the time: A minor, F, C and E minor, each named by its
+    // three notes, low, mid and top, which move by a step at most. The arpeggios go by threes against the bar, and a line above them
+    // grows by a note in each section.
+    // Both mallets play the same twelve notes. They begin together in the fifth bar of the second section. Every four bars the second
+    // moves a note ahead, so after twelve moves they are together again, for the last four bars. Two clappers do the same with a rhythm.
+    // With automatic edits on, the conductor trades the arpeggio's figure with the guest's in every section, and wakes the guest for the last.
+    Document phase = build({
+        {"(run (share ((section (/ (- (mod clock 1024) (mod clock 128)) 128)) (bar (/ (- (mod clock 128) (mod clock 16)) 16))"
+         " (eighth (/ (- clock (mod clock 2)) 2)) (turn (/ (- (mod clock 128) (mod clock 32)) 32))"
+         " (low (at (list 0 0 -2 -2) turn)) (mid (at (list 3 3 3 2) turn)) (top (at (list 7 8 7 7) turn)) (deep (at (list 0 -4 -9 -5) turn))"
+         " (chord (list low mid top (+ low 12) (+ mid 12) (+ top 12)))"
+         " (pattern (list 7 10 12 5 7 15 12 10 5 12 7 10))"
+         " (together (> (mod clock 1024) 191))"
+         " (phase (if (> (mod clock 1024) 191) (/ (- (- (mod clock 1024) 192) (mod clock 64)) 64) 0))))"
+         " (when (= (mod clock 128) 48) (handover (target spare) (target figure) 16)) (when (= (mod clock 1024) 895) (wake (target guest))))", -330, 0, true},
+        // It stands third, near enough to the guest for a trade to fit in one close view.
+        // The arpeggio: three notes of the chord, round and round, so the figure falls differently in every bar.
+        {"(run (let ((level (at (list 1 1 0.8 0.8 0.4 0.6 0.9 1) section)) (figure (list 0 1 2 0 1 2)))"
+         " (when (> level 0)"
+         " (play pulse :freq (* 110 (pow 2 (/ (at chord (at figure clock)) 12))) :amp (* 0.25 level) :dur 0.2 :cutoff 1800 :width 0.4 :pan -0.2)"
+         " (play sine :freq (* 110 (pow 2 (/ (at chord (at figure clock)) 12))) :amp (* 0.16 level) :dur 0.2 :pan -0.1))))", 330, 0, true},
+        // Two notes rocking above it at half the speed: twos against the threes.
+        {"(run (let ((level (at (list 0.8 0.8 0.8 0.8 0.4 0 0.8 0.9) section)))"
+         " (when (and (and (> level 0) (zmod clock 2)) (or (> section 0) (> bar 3)))"
+         " (play sine :freq (* 220 (pow 2 (/ (at (list top mid) eighth) 12))) :amp (* 0.25 level) :dur 0.32 :pan 0.3))))", 0, 0, true},
+        // The organ: a held bass note and its fifth under each chord, and in the fuller sections a low pulse in eighths.
+        {"(run (let ((level (at (list 0 1 1 1 0.6 0.8 1 1) section)) (pedal (at (list 0 0 0 0.7 0 0 0.8 1) section)))"
+         " (when (and (> level 0) (zmod clock 32))"
+         " (play pad :freq (* 55 (pow 2 (/ deep 12))) :amp (* 0.4 level) :dur 4.2 :cutoff 900)"
+         " (play pad :freq (* 55 (pow 2 (/ (+ deep 7) 12))) :amp (* 0.24 level) :dur 4.2 :cutoff 1100 :pan 0.3))"
+         " (when (and (> pedal 0) (zmod clock 2))"
+         " (play acid :freq (* 55 (pow 2 (/ deep 12))) :amp (* 0.22 pedal) :dur 0.2 :cutoff 600 :res 0.1 :env 1 :wave 1))))", 660, 0, true},
+        // A line that grows: it climbs the chord, one note further in each section.
+        {"(run (let ((count (at (list 0 2 3 4 0 5 6 6) section)))"
+         " (when (and (> count 0) (zmod clock 2))"
+         " (play pulse :freq (* 220 (pow 2 (/ (at chord (mod eighth count)) 12))) :amp 0.2 :dur 0.35 :cutoff 2400 :width 0.5 :pan 0.1))))", 990, 0, true},
+        // The first mallet keeps its place.
+        {"(run (let ((level (at (list 0 1 1 1 1 1 1 1) section)))"
+         " (when (and together (> level 0))"
+         " (play sine :freq (* 220 (pow 2 (/ (at pattern clock) 12))) :amp (* 0.23 level) :dur 0.22 :pan -0.6)"
+         " (play sine :freq (* 440 (pow 2 (/ (at pattern clock) 12))) :amp (* 0.09 level) :dur 0.08 :pan -0.6))))", 1320, 0, true},
+        // The second is the same, and moves ahead by the phase.
+        {"(run (let ((level (at (list 0 1 1 1 1 1 1 1) section)))"
+         " (when (and together (> level 0))"
+         " (play sine :freq (* 220 (pow 2 (/ (at pattern (+ clock phase)) 12))) :amp (* 0.23 level) :dur 0.22 :pan 0.6)"
+         " (play sine :freq (* 440 (pow 2 (/ (at pattern (+ clock phase)) 12))) :amp (* 0.09 level) :dur 0.08 :pan 0.6))))", 1650, 0, true},
+        // Two pairs of hands clap one rhythm, the second moving ahead with the mallets.
+        {"(run (let ((level (at (list 0 0 0 0 1 1 0 0.8) section)) (hands (list 1 1 1 0 1 1 0 1 0 1 1 0)))"
+         " (when (and (> level 0) (zmod clock 2))"
+         " (when (> (at hands eighth) 0) (play clap :freq 1100 :amp (* 0.2 level) :dur 0.12 :pan -0.4))"
+         " (when (> (at hands (+ eighth phase)) 0) (play clap :freq 1700 :amp (* 0.2 level) :dur 0.12 :pan 0.4)))))", 1980, 0, true},
+        // The guest: bells on the upper notes of the chord, a beat apart.
+        {"(run (list 0 2 4 2 1 3) (when (zmod clock 4) (play sine :freq (* 440 (pow 2 (/ (at chord (+ 3 (mod (/ (- clock (mod clock 4)) 4) 3))) 12))) :amp 0.08 :dur 0.5 :pan 0.5))"
+         " (when (= (mod clock 1024) 1023) (park (target guest))))", 2310, 0},
+        {"(run (when (below) (play noise :freq 5000 :amp 0.02 :dur 0.03 :pan -0.6)))", 1320, 0, true},
+        {"(list 0 1 2 3 2 1)", 2640, 0},
+        {"(list 0 2 1 3 2 4)", 2780, 0}}, "totems example 6");
+    phase.bpm = 132;
+    phase.allowEdits = true;
+    aim(phase, "guest", phase.roots[8].id);
+    aim(phase, "spare", nodeAtPath(phase, phase.roots[8].id, {0}));
+    aim(phase, "figure", named(phase, phase.roots[1].id, "figure"));
+    phase.roots[9].on = phase.roots[5].id;                  // the tap of the stick, standing on the first mallet
+    ViewState sight = folded(phase);
+    const double floor = stand(phase, sight, 8, 9, 5);
+    sight.zoom = 0.7;
+    sight.panX = 290;
+    sight.panY = 610 - floor * sight.zoom;
+    write(dir, "6-arpeggios-in-phase.totems", phase, sight);
 }

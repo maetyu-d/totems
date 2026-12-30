@@ -569,7 +569,7 @@ private Q_SLOTS:
             QVERIFY2(b->width() >= b->fontMetrics().horizontalAdvance(b->text()) + 8, qPrintable(b->text()));
     }
     void examplesOpenClean() {
-        for (const char *name : {"1-first-gesture", "2-computed-controls", "3-rotating-list", "4-acid", "5-electropop"}) {
+        for (const char *name : {"1-first-gesture", "2-computed-controls", "3-rotating-list", "4-acid", "5-electropop", "6-arpeggios-in-phase"}) {
             Ui u(name);
             for (const double scale : {1.0, 1.5}) {
                 u.c->setTextScale(scale);
@@ -689,6 +689,66 @@ private Q_SLOTS:
             QVERIFY(!guest.isEmpty() && guest.first() >= 1024);
             rig.tick();                                                   // the guest lies down as the song comes round
             QCOMPARE(rig.session.draft().nodes, before.nodes);            // and everything is given back
+            QCOMPARE(rig.session.draft().roots, before.roots);
+        }
+    }
+    // The second mallet plays what the first does, a note further ahead every four bars, until they meet again. The clappers do the same.
+    void arpeggiosGoOutOfPhase() {
+        Ui u("6-arpeggios-in-phase");
+        QVERIFY(u.w->shownMessage().contains("Space plays"));
+        const Document before = u.doc();
+        const auto pitch = [](double semitones, double from) { return from * std::pow(2, semitones / 12); };
+        const auto same = [](double a, double b) { return std::fabs(a - b) < 0.01; };
+        const QList<int> pattern{7, 10, 12, 5, 7, 15, 12, 10, 5, 12, 7, 10}, hands{1, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0};
+        for (const bool live : {false, true}) {
+            Rig rig(before, u.w->perf.session.registry());
+            rig.session.setFrozen(!live);
+            rig.start();
+            QHash<quint64, double> first, second, arpeggio, bass;
+            QHash<quint64, QList<double>> claps;
+            QHash<quint64, int> line;
+            QList<quint64> trades, guest;
+            for (int t = 0; t < 1024; ++t) {
+                const Report r = rig.tick();
+                QVERIFY2(r.diagnostics.isEmpty(), r.diagnostics.isEmpty() ? "" : qPrintable(QStringLiteral("tick %1: %2").arg(t).arg(r.diagnostics[0].message)));
+                for (const Delta &x : r.deltas) if (x.kind == EditRequest::Trade) trades << r.tick;
+                for (const PlayEvent &e : r.events) {
+                    const QString key = e.instrument->key;
+                    const double f = e.control("freq");
+                    if (e.rootId == before.roots[5].id && e.control("dur") > 0.1) first[r.tick] = f;
+                    if (e.rootId == before.roots[6].id && e.control("dur") > 0.1) second[r.tick] = f;
+                    if (e.rootId == before.roots[1].id && key == u"pulse") arpeggio[r.tick] = f;
+                    if (e.rootId == before.roots[3].id && key == u"pad" && e.control("pan") == 0) bass[r.tick] = f;
+                    if (e.rootId == before.roots[4].id) line[r.tick / 128]++;
+                    if (key == u"clap") claps[r.tick] << f;
+                    if (e.rootId == before.roots[8].id) guest << r.tick;
+                }
+            }
+            // The mallets come in together in the fifth bar of the second section and never rest.
+            for (int t = 0; t < 1024; ++t) {
+                QCOMPARE(first.contains(t), t >= 192);
+                if (t < 192) continue;
+                const int ahead = (t - 192) / 64;
+                QVERIFY2(same(first[t], pitch(pattern[t % 12], 220)) && same(second[t], pitch(pattern[(t + ahead) % 12], 220)), qPrintable(QString::number(t)));
+                QCOMPARE(same(first[t], second[t]), ahead % 12 == 0 || pattern[t % 12] == pattern[(t + ahead) % 12]);
+            }
+            QVERIFY(same(first[1000], second[1000]) && !same(first[300], second[300]));     // together again at the end
+            // The clappers: one rhythm in eighths, the second ahead by the same amount.
+            for (int t = 512; t < 768; ++t) {
+                const int e = t / 2, ahead = (t - 192) / 64;
+                QCOMPARE(claps[t].size(), t % 2 ? 0 : hands[e % 12] + hands[(e + ahead) % 12]);
+            }
+            // The arpeggio goes by threes through four chords of two bars, over the organ's A, F, C and E.
+            if (!live) for (int t = 0; t < 128; ++t) QVERIFY(same(arpeggio[t], pitch(QList<QList<int>>{{0, 3, 7}, {0, 3, 8}, {-2, 3, 7}, {-2, 2, 7}}[t / 32][t % 3], 110)));
+            for (int k = 0; k < 4; ++k) QVERIFY(same(bass[128 + 32 * k], pitch(QList<int>{0, -4, -9, -5}[k], 55)));
+            // The line above grows by a note a section, and rests while the clappers begin.
+            QVERIFY(line[0] == 0 && line[1] == 64 && line[4] == 0 && line[7] == 64);
+            if (!live) { QVERIFY(trades.isEmpty() && guest.isEmpty()); continue; }
+            QCOMPARE(trades, (QList<quint64>{64, 192, 320, 448, 576, 704, 832, 960}));
+            QVERIFY(!guest.isEmpty() && guest.first() >= 896);
+            QVERIFY(same(arpeggio[68], pitch(15, 110)));               // the traded figure is heard: the middle note an octave up, where the top was
+            rig.tick();
+            QCOMPARE(rig.session.draft().nodes, before.nodes);
             QCOMPARE(rig.session.draft().roots, before.roots);
         }
     }
